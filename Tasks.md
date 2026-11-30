@@ -34,12 +34,12 @@
 **Status: APPROVED FOR PLANNING (30 Nov). The implementation plan is awaiting separate owner approval. M2b implementation has NOT been authorized**: no branch, no code.
 
 ### 3.1 Pending approvals (owner)
-- [ ] Backing up on the ground at up to 2 m/s (proposed)
-- [ ] Steepest walkable slope of 40° (proposed)
-- [ ] Gravity of 10 m/s², at most 30 m/s down (proposed)
-- [ ] Ground speed behaviour (ease to 5 m/s after landing; releasing the stick holds speed) (proposed)
-- [ ] Landing condition (15 m/s or slower, or Down held) (proposed)
-- [ ] The finalised M2b plan and acceptance criteria B1–B14 as a whole
+- [x] Backing up on the ground at up to 2 m/s (approved 30 Nov)
+- [x] Steepest walkable slope of 40° (approved 30 Nov)
+- [x] Gravity of 10 m/s², at most 30 m/s down (approved 30 Nov)
+- [x] Ground speed behaviour (ease to 5 m/s after landing; releasing the stick holds speed; W toward 8; boost 14) (approved 30 Nov)
+- [x] Landing condition (15 m/s or slower, or Down held) (approved 30 Nov)
+- [ ] The revised M2b plan and acceptance criteria B1–B14 (B5, B7, B8, B11 and B12 revised 30 Nov at the owner's request), as a whole
 - [ ] Explicit authorization to start M2b implementation
 
 ### 3.2 Implementation tasks (not authorized; listed for planning only)
@@ -49,9 +49,9 @@
 - [ ] Engine modes Air, Ground and Falling; landing, ground movement, slopes, falling, take-off
 - [ ] Log version 2; version 1 logs replay with M2a rules; M2a codes kept as fixtures
 - [ ] Three v2 scripted flights with golden codes
-- [ ] Visual: whole-body settling, slope following, draping; vertical landings keep the body's shape
+- [ ] Visual: supported body segments settle (slopes included), unsupported segments drape over edges and narrow pillar tops; vertical landings keep the body's shape
 - [ ] Ground camera and blending; scene art for ramps and bank; HUD mode; i18n
-- [ ] Tests B1–B12, including the 10,000-run mixed stress test
+- [ ] Tests B1–B12, including the seeded, reproducible 10,000-run mixed stress test and the preserved M2a version 1 regression suite
 - [ ] Typecheck, tests, build; patch with SHA-256; PR description
 
 ### 3.3 Verification (each must be recorded before M2b is COMPLETED)

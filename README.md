@@ -78,7 +78,7 @@ Play at `/play`. Practice is open to everyone, with no login. `/arena` lists the
 
 ### How it works
 
-`src/game/` is a **pure, deterministic engine** with no browser code. It contains no randomness and no clocks, and all of its maths uses whole numbers.
+Classic Mode's core engine (`src/game/engine.ts`, `replay.ts`, `course.ts`, `types.ts` and `src/game/courses/`) is **pure and deterministic**: no browser code, no randomness, no clocks, and all of its maths uses whole numbers. Not everything under `src/game/` is engine code: `src/game/dragon/` and `src/game/flight/` are Dragon Lab visual and presentation layers (three.js), and `src/game/world3d/` is the separate deterministic 3D world engine. See `AGENTS.md` for the full split.
 
 - The simulation advances in fixed **20 ms ticks**. The snake moves one cell every N ticks: slow = 8, normal = 6, fast = 5.
 - A run is fully described by **course + speed + input log**. The input log is a list of `{ t: tick, d: "U"|"D"|"L"|"R" }` entries.
@@ -138,11 +138,11 @@ src/
     auth/confirm/route.ts   Email link handler (verify + password recovery)
     dashboard/ inventory/ admin/                                      Protected pages
     create/ leaderboard/ shop/ spin/                                  Placeholders (later phases)
-  game/                     Classic Mode engine: pure, deterministic (shared by browser + server)
-    types.ts engine.ts replay.ts course.ts courses/ engine.test.ts
-    world3d/                3D world engine: fixed-point integers, flight rules, collision, replay (pure)
-    dragon/                 Dragon Lab visual layer (three.js): dragon build, body path, materials, scene
-    flight/                 Flight sandbox visual layer: session, camera, controls, scene, page client
+  game/                     Game code. Only the engine files below are pure and deterministic
+    types.ts engine.ts replay.ts course.ts courses/ engine.test.ts   Classic Mode engine (deterministic, shared by browser + server)
+    world3d/                3D world engine (deterministic): fixed-point integers, flight rules, collision, replay
+    dragon/                 Visual/presentation layer, not an engine: Dragon Lab dragon, body path, materials, scene (three.js)
+    flight/                 Visual/presentation layer, not an engine: flight sandbox session, camera, controls, scene, page client
   components/
     game/                   GameClient, renderer (canvas), sound, TouchPad, CoursePreview
     auth/ forms/            Auth forms and reusable form controls
