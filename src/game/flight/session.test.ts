@@ -47,16 +47,29 @@ describe("flight session", () => {
     }
   });
 
-  it("“Replay last 60 s” starts at least 60 s back and ends on the live hash", () => {
+  it("“Replay last 60 s” starts exactly 60 s back and ends on the live hash", () => {
     const s = new FlightSession(20);
     for (let t = 0; t < 7777; t++) s.tick(pattern(t));
     const m = s.lastMinute();
-    expect(s.state.tick - m.from.tick).toBeGreaterThanOrEqual(REPLAY_TICKS);
-    expect(s.state.tick - m.from.tick).toBeLessThan(REPLAY_TICKS + 500);
+    // Exactly 60 s, not 60–70 s (snapshots are only every 10 s).
+    expect(s.state.tick - m.from.tick).toBe(REPLAY_TICKS);
     let ticks = 0;
     const end = resimulate(m.from, m.changes, m.to, s.size, () => ticks++);
     expect(ticks).toBe(s.state.tick - m.from.tick);
     expect(end).toEqual(s.state);
+  });
+
+  it("is exactly 60 s at every flight length, including snapshot boundaries", () => {
+    const s = new FlightSession(12);
+    for (let t = 0; t < 9000; t++) {
+      s.tick(pattern(t));
+      const n = s.state.tick;
+      if (n % 500 <= 1 || n % 500 >= 499 || n % 333 === 0) {
+        const m = s.lastMinute();
+        expect(m.from.tick).toBe(Math.max(0, n - REPLAY_TICKS));
+        if (n % 1500 === 0) expect(resimulate(m.from, m.changes, m.to, 12)).toEqual(s.state);
+      }
+    }
   });
 
   it("a short flight replays from the start", () => {
@@ -114,9 +127,9 @@ describe("playback", () => {
     }
     expect(p.matches).toBe(true);
     expect(p.state).toEqual(s.state);
-    // About 60–70 s of frames at 60 Hz.
-    expect(frames).toBeGreaterThan(3500);
-    expect(frames).toBeLessThan(4300);
+    // 60 s of frames at 60 Hz.
+    expect(frames).toBeGreaterThanOrEqual(3599);
+    expect(frames).toBeLessThanOrEqual(3601);
     // A wrong expected hash is reported as a mismatch.
     const bad = new Playback(m.from, m.changes, m.to, s.size, s.state.hash ^ 1);
     while (!bad.done) bad.advance(100);

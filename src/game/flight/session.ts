@@ -100,15 +100,17 @@ export class FlightSession {
   }
 
   /**
-   * Where "Replay last 60 s" starts: the latest snapshot at least 60 s back (or the start), with the
-   * inputs needed from there to now.
+   * Where "Replay last 60 s" starts: exactly 60 s ago (or the start of a shorter flight), with the
+   * inputs needed from there to now. Snapshots are only kept every 10 s, so this quietly re-runs the
+   * engine from the nearest earlier snapshot up to that point (at most 500 ticks, a few ms).
    */
   lastMinute(): { from: FlightState; changes: [number, number][]; to: number } {
     const to = this.state.tick;
     const target = Math.max(0, to - REPLAY_TICKS);
-    let from = this.snapshots[0];
-    for (const s of this.snapshots) if (s.tick <= target) from = s;
-    return { from: copy(from), changes: this.recorder.changes.map(([t, c]) => [t, c] as [number, number]), to };
+    let snap = this.snapshots[0];
+    for (const s of this.snapshots) if (s.tick <= target) snap = s;
+    const changes = this.recorder.changes.map(([t, c]) => [t, c] as [number, number]);
+    return { from: resimulate(snap, changes, target, this.size), changes, to };
   }
 }
 
