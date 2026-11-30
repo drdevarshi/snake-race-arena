@@ -39,7 +39,7 @@
 - [x] Gravity of 10 m/s², at most 30 m/s down (approved 30 Nov)
 - [x] Ground speed behaviour (ease to 5 m/s after landing; releasing the stick holds speed; W toward 8; boost 14) (approved 30 Nov)
 - [x] Landing condition (15 m/s or slower, or Down held) (approved 30 Nov)
-- [ ] The revised M2b plan and acceptance criteria B1–B14 (B5, B7, B8, B11 and B12 revised 30 Nov at the owner's request), as a whole
+- [ ] The revised M2b plan and acceptance criteria B1–B14, as a whole. Revised 30 Nov: B5, B7, B8, B11 and B12 at the owner's request; then B4, B5 and B7 refined after the independent review of PR #7, and B7 and B8 refined again at the owner's review of that patch
 - [ ] Explicit authorization to start M2b implementation
 
 ### 3.2 Implementation tasks (not authorized; listed for planning only)
@@ -51,7 +51,7 @@
 - [ ] Three v2 scripted flights with golden codes
 - [ ] Visual: supported body segments settle (slopes included), unsupported segments drape over edges and narrow pillar tops; vertical landings keep the body's shape
 - [ ] Ground camera and blending; scene art for ramps and bank; HUD mode; i18n
-- [ ] Tests B1–B12, including the seeded, reproducible 10,000-run mixed stress test and the preserved M2a version 1 regression suite
+- [ ] Tests B1–B12, including the per-tick transition rules (B4), body support while moving and support definitions (B5), the seeded, reproducible 10,000-run mixed stress test with per-tick contact accounting and a unit-tested stuck checker (B7), the derived maximum fall time with uphill, flat and downhill edge cases (B8), and the preserved M2a version 1 regression suite
 - [ ] Typecheck, tests, build; patch with SHA-256; PR description
 
 ### 3.3 Verification (each must be recorded before M2b is COMPLETED)
