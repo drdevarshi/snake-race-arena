@@ -2,20 +2,14 @@
 
 **PLAY. COMPETE. CONQUER.** A free-to-play competitive Snake racing platform.
 
-Stack: Next.js 15 (App Router) · React 19 · TypeScript · Tailwind CSS · Framer Motion · HTML5 Canvas · Supabase (from Phase 2) · Vercel.
+Stack: Next.js 15 (App Router) · React 19 · TypeScript · Tailwind CSS · Framer Motion · HTML5 Canvas · three.js / React Three Fiber (Dragon Lab) · Supabase · Vercel.
 
-## Build status
+## Project documents
 
-| Phase | Scope | Status |
-|---|---|---|
-| 1 | Project setup, theme, i18n, navigation, landing page | ✅ Done |
-| 2 | Supabase schema + RLS, register/login, email verification, password reset, roles, player dashboard | ✅ Done |
-| 3 | Snake engine (Canvas, deterministic courses, water/tunnels, power-ups, touch controls) | ✅ Done |
-| 4 | Competitions (public/private), invite codes, attempt log, server-side replay validation | ⏳ Next |
-| 5 | Leaderboards, results, podium, history | |
-| 6 | Snake Coins ledger, rewards shop, inventory | |
-| 7 | Spin the Wheel, claim codes, referral tracking | |
-| 8 | Admin + organizer dashboards, audit logs, rate limiting, deployment | |
+- [`Plan.md`](./Plan.md): vision, roadmap and milestones (Platform track P1–P8, formerly "Phase 1–8"; Dragon track D0 and M1–M7).
+- [`Spec.md`](./Spec.md): approved requirements, acceptance criteria and the decision log.
+- [`Tasks.md`](./Tasks.md): current status, pending approvals, bugs, test and device results, PRs.
+- [`AGENTS.md`](./AGENTS.md) / [`CLAUDE.md`](./CLAUDE.md): mandatory rules for AI coding agents.
 
 Routes that are not built yet show a "Coming soon" page, so every link works.
 
@@ -25,13 +19,13 @@ Requirements: Node.js 18.18+ (20 or 22 recommended).
 
 ```bash
 npm install
-cp .env.example .env.local   # values aren't needed until Phase 2
+cp .env.example .env.local   # values aren't needed until Supabase is set up (P2)
 npm run dev                  # http://localhost:3000
 ```
 
 Other scripts: `npm run build`, `npm start`, `npm run typecheck`, `npm test` (game engine tests).
 
-## Supabase setup (Phase 2)
+## Supabase setup (P2)
 
 The site runs without Supabase, but login and registration show "not configured" until you finish these steps.
 
@@ -75,10 +69,10 @@ update public.profiles set role = 'admin' where username = 'YourUsername';
 - Usernames are unique regardless of capitalisation. Reserved names such as `admin` and `support` are blocked.
 - Login, registration and password reset never reveal whether an email already has an account.
 - `?next=` redirects only allow paths on this site, which blocks open-redirect attacks.
-- Auth rate limits are enforced by Supabase. App-level rate limiting comes in Phase 8.
+- Auth rate limits are enforced by Supabase. App-level rate limiting comes in P8 (proposed).
 - Protected routes (`/dashboard`, `/inventory`, `/create`, `/organizer`, `/admin`) are checked twice: once in middleware and again in each page. `/admin` also requires the admin role.
 
-## The Snake game (Phase 3)
+## Classic Mode: the Snake game (P3)
 
 Play at `/play`. Practice is open to everyone, with no login. `/arena` lists the courses.
 
@@ -88,7 +82,7 @@ Play at `/play`. Practice is open to everyone, with no login. `/arena` lists the
 
 - The simulation advances in fixed **20 ms ticks**. The snake moves one cell every N ticks: slow = 8, normal = 6, fast = 5.
 - A run is fully described by **course + speed + input log**. The input log is a list of `{ t: tick, d: "U"|"D"|"L"|"R" }` entries.
-- `replay(course, speed, inputs)` re-simulates a run and returns the verified status, time and apples. In Phase 4 the server will call this to rank runs, and it will never accept a time from the browser.
+- `replay(course, speed, inputs)` re-simulates a run and returns the verified status, time and apples. In P4 (proposed) the server will call this to rank runs, and it will never accept a time from the browser.
 - Replay is strict. It marks a log invalid if the inputs are out of order, include an impossible turn, come after the run ended, are malformed, or exceed 10 minutes.
 
 ### Rules implemented
@@ -120,6 +114,18 @@ Courses live in `src/game/courses/index.ts` and are drawn with `CourseBuilder` (
 
 Run `npm test` after adding a course. A bot plays every course start to finish and checks that a replay reproduces the exact time. The tests fail if any apple is unreachable.
 
+## Dragon Lab (3D, in development)
+
+Unlisted test pages for the 3D Dragon Adventure (see `Plan.md`). They are `noindex` and not linked from the menu.
+
+- `/dragon-lab`: the M1 dragon showcase, with skins, quality tiers, stats and a 30 s benchmark.
+- `/dragon-lab/flight`: the M2a free-flight sandbox.
+  - Keyboard: W/S speed, A/D or ←/→ turn, ↑ or Space up, ↓, Shift or C down, E boost, P pause/resume, R restart.
+  - Phone: joystick plus Up, Down and Boost buttons.
+  - Debug panel: Replay last 60 s, Run test flights and the benchmark.
+
+On an iPhone, test production builds (`npm run build` then `npm start`) at `http://<laptop-ip>:3000/...`.
+
 ## Project structure
 
 ```
@@ -132,8 +138,11 @@ src/
     auth/confirm/route.ts   Email link handler (verify + password recovery)
     dashboard/ inventory/ admin/                                      Protected pages
     create/ leaderboard/ shop/ spin/                                  Placeholders (later phases)
-  game/                     Pure deterministic engine (shared by browser + server)
+  game/                     Classic Mode engine: pure, deterministic (shared by browser + server)
     types.ts engine.ts replay.ts course.ts courses/ engine.test.ts
+    world3d/                3D world engine: fixed-point integers, flight rules, collision, replay (pure)
+    dragon/                 Dragon Lab visual layer (three.js): dragon build, body path, materials, scene
+    flight/                 Flight sandbox visual layer: session, camera, controls, scene, page client
   components/
     game/                   GameClient, renderer (canvas), sound, TouchPad, CoursePreview
     auth/ forms/            Auth forms and reusable form controls
