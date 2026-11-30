@@ -4,14 +4,16 @@
  * the same hash on both (the basis for server verification in M6).
  */
 import { decodeInput, NEUTRAL, type InputFrame, type InputLog } from "./controls";
-import { createFlight, stepFlight, type FlightState } from "./flight";
-import { SANDBOX } from "./world";
+import type { FlightConfig, FlightState } from "./flight";
+import { createWorldFlight, stepWorld } from "./movement";
+import { SANDBOX, SANDBOX_V2, type World } from "./world";
 
 /** Longest run accepted: 30 minutes of 20 ms ticks. */
 export const MAX_TICKS = 90_000;
 
 export function validateLog(log: InputLog): void {
-  if (log.version !== 1 || log.world !== "sandbox-v1") throw new Error("unknown log format or world");
+  const known = (log.version === 1 && log.world === "sandbox-v1") || (log.version === 2 && log.world === "sandbox-v2");
+  if (!known) throw new Error("unknown log format or world");
   if (log.size !== 12 && log.size !== 20) throw new Error("invalid dragon size");
   if (!Number.isInteger(log.ticks) || log.ticks < 0 || log.ticks > MAX_TICKS) throw new Error("invalid tick count");
   let prev = -1;
@@ -22,11 +24,16 @@ export function validateLog(log: InputLog): void {
   }
 }
 
+/** The world and rules a log version uses. Version 1 always means the M2a rules on sandbox v1. */
+export function logSetup(version: 1 | 2, size: 12 | 20): FlightConfig & { world: World; rules: 1 | 2 } {
+  return version === 1 ? { world: SANDBOX, size, rules: 1 } : { world: SANDBOX_V2, size, rules: 2 };
+}
+
 /** Runs a log from the start; `onTick` sees the state after each tick (for tests and playback). */
 export function replay(log: InputLog, onTick?: (s: FlightState) => void): FlightState {
   validateLog(log);
-  const cfg = { world: SANDBOX, size: log.size };
-  const s = createFlight(SANDBOX);
+  const cfg = logSetup(log.version, log.size);
+  const s = createWorldFlight(cfg.world, cfg.rules);
   let input: InputFrame = NEUTRAL;
   let next = 0;
   for (let t = 0; t < log.ticks; t++) {
@@ -34,7 +41,7 @@ export function replay(log: InputLog, onTick?: (s: FlightState) => void): Flight
       input = decodeInput(log.changes[next][1]);
       next++;
     }
-    stepFlight(s, input, cfg);
+    stepWorld(s, input, cfg);
     onTick?.(s);
   }
   return s;

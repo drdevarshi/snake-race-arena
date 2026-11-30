@@ -56,19 +56,27 @@ export type FlightState = {
   contacts: number;
   /** Running FNV-1a hash of every tick's state: identical runs give identical hashes. */
   hash: number;
+  /** Movement mode (M2b rules only): 0 Air, 1 Ground, 2 Falling. Always 0 under the M2a rules. */
+  mode: 0 | 1 | 2;
+  /** M2b: 1 while the dragon is easing to normal walking speed after landing. */
+  settle: 0 | 1;
 };
 
-export type FlightConfig = { world: World; size: 12 | 20 };
+/**
+ * Which engine rules to use. 1 = M2a (air only; version 1 logs, sandbox v1), kept exactly as
+ * merged so M2a recordings replay unchanged. 2 = M2b (Air, Ground and Falling; version 2 logs).
+ */
+export type FlightConfig = { world: World; size: 12 | 20; rules?: 1 | 2 };
 
 export function createFlight(world: World = SANDBOX): FlightState {
   const s = world.start;
-  const state: FlightState = { tick: 0, x: s.x, y: s.y, z: s.z, yaw: s.yaw, pitch: 0, bank: 0, speed: FLIGHT.cruise, vy: 0, contacts: 0, hash: 0x811c9dc5 };
+  const state: FlightState = { tick: 0, x: s.x, y: s.y, z: s.z, yaw: s.yaw, pitch: 0, bank: 0, speed: FLIGHT.cruise, vy: 0, contacts: 0, hash: 0x811c9dc5, mode: 0, settle: 0 };
   state.hash = hashState(state);
   return state;
 }
 
 /** Moves `v` toward `target` by at most `step`, never past it. */
-function approach(v: number, target: number, step: number): number {
+export function approach(v: number, target: number, step: number): number {
   if (v < target) return Math.min(v + step, target);
   if (v > target) return Math.max(v - step, target);
   return v;
@@ -76,7 +84,7 @@ function approach(v: number, target: number, step: number): number {
 
 const FNV_PRIME = 16777619;
 
-function mix(h: number, v: number): number {
+export function mix(h: number, v: number): number {
   return Math.imul(h ^ (v | 0), FNV_PRIME) >>> 0;
 }
 
@@ -87,7 +95,7 @@ export function hashState(s: FlightState): number {
   return h;
 }
 
-/** Advances the flight by one 20 ms tick, in place. */
+/** Advances the flight by one 20 ms tick, in place, with the M2a rules (rules 1). */
 export function stepFlight(s: FlightState, input: InputFrame, cfg: FlightConfig): void {
   const i = input ?? NEUTRAL;
 

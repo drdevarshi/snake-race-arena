@@ -7,8 +7,9 @@
  * or React here, so it is tested in Node.
  */
 import { decodeInput, encodeInput, InputRecorder, NEUTRAL, type InputFrame, type InputLog } from "../world3d/controls";
-import { createFlight, stepFlight, TICK_MS, type FlightState } from "../world3d/flight";
-import { SANDBOX } from "../world3d/world";
+import { TICK_MS, type FlightState } from "../world3d/flight";
+import { createWorldFlight, stepWorld } from "../world3d/movement";
+import { logSetup } from "../world3d/replay";
 
 /** A snapshot is kept every 500 ticks (10 s). */
 export const SNAPSHOT_EVERY = 500;
@@ -20,6 +21,8 @@ const MAX_TICKS_PER_FRAME = 5;
 const SNAPSHOTS_KEPT = REPLAY_TICKS / SNAPSHOT_EVERY + 2;
 
 export type Size = 12 | 20;
+/** Log version: 1 = M2a rules on sandbox v1 (regression), 2 = M2b rules on sandbox v2 (the flight page). */
+export type Version = 1 | 2;
 
 const copy = (s: FlightState): FlightState => ({ ...s });
 
@@ -34,15 +37,15 @@ function inputAt(changes: [number, number][], t: number): InputFrame {
 }
 
 /** Replays `changes` on a copy of `from` until tick `to`; `onTick` sees each state. */
-export function resimulate(from: FlightState, changes: [number, number][], to: number, size: Size, onTick?: (s: FlightState) => void): FlightState {
+export function resimulate(from: FlightState, changes: [number, number][], to: number, size: Size, onTick?: (s: FlightState) => void, version: Version = 1): FlightState {
   const s = copy(from);
-  const cfg = { world: SANDBOX, size };
+  const cfg = logSetup(version, size);
   let input = inputAt(changes, s.tick - 1);
   let next = changes.findIndex(([tick]) => tick >= s.tick);
   if (next < 0) next = changes.length;
   while (s.tick < to) {
     while (next < changes.length && changes[next][0] === s.tick) input = decodeInput(changes[next++][1]);
-    stepFlight(s, input, cfg);
+    stepWorld(s, input, cfg);
     onTick?.(s);
   }
   return s;
@@ -50,6 +53,7 @@ export function resimulate(from: FlightState, changes: [number, number][], to: n
 
 export class FlightSession {
   readonly size: Size;
+  readonly version: Version;
   /** State after the latest tick. */
   state: FlightState;
   /** State one tick earlier (for interpolation). */
@@ -58,9 +62,11 @@ export class FlightSession {
   private snapshots: FlightState[] = [];
   private acc = 0;
 
-  constructor(size: Size) {
+  constructor(size: Size, version: Version = 1) {
     this.size = size;
-    this.state = createFlight(SANDBOX);
+    this.version = version;
+    const cfg = logSetup(version, size);
+    this.state = createWorldFlight(cfg.world, cfg.rules);
     this.prev = copy(this.state);
     this.snapshots.push(copy(this.state));
   }
@@ -85,7 +91,7 @@ export class FlightSession {
   tick(input: InputFrame): void {
     this.recorder.record(this.state.tick, input);
     this.prev = copy(this.state);
-    stepFlight(this.state, input, { world: SANDBOX, size: this.size });
+    stepWorld(this.state, input, logSetup(this.version, this.size));
     if (this.state.tick % SNAPSHOT_EVERY === 0) {
       this.snapshots.push(copy(this.state));
       // Always keep the starting snapshot (tick 0) so the whole run can be replayed from the start.
@@ -96,7 +102,7 @@ export class FlightSession {
   /** The whole run so far as an input log (replays from the start to the same hash). */
   log(): InputLog {
     const ticks = this.state.tick;
-    return { version: 1, world: "sandbox-v1", size: this.size, ticks, changes: this.recorder.changes.filter(([t]) => t < Math.max(ticks, 1)).map(([t, c]) => [t, c]) };
+    return { version: this.version, world: this.version === 1 ? "sandbox-v1" : "sandbox-v2", size: this.size, ticks, changes: this.recorder.changes.filter(([t]) => t < Math.max(ticks, 1)).map(([t, c]) => [t, c]) };
   }
 
   /**
@@ -110,7 +116,7 @@ export class FlightSession {
     let snap = this.snapshots[0];
     for (const s of this.snapshots) if (s.tick <= target) snap = s;
     const changes = this.recorder.changes.map(([t, c]) => [t, c] as [number, number]);
-    return { from: resimulate(snap, changes, target, this.size), changes, to };
+    return { from: resimulate(snap, changes, target, this.size, undefined, this.version), changes, to };
   }
 }
 
@@ -134,6 +140,7 @@ export class Playback {
     readonly to: number,
     readonly size: Size,
     private readonly expectedHash: number,
+    readonly version: Version = 1,
   ) {
     this.state = copy(from);
     this.prev = copy(from);
@@ -157,7 +164,7 @@ export class Playback {
     while (!this.done && this.acc >= TICK_MS && n < MAX_TICKS_PER_FRAME) {
       while (this.next < this.changes.length && this.changes[this.next][0] === this.state.tick) this.input = decodeInput(this.changes[this.next++][1]);
       this.prev = copy(this.state);
-      stepFlight(this.state, this.input, { world: SANDBOX, size: this.size });
+      stepWorld(this.state, this.input, logSetup(this.version, this.size));
       this.acc -= TICK_MS;
       n++;
     }

@@ -6,9 +6,16 @@
 export type Pillar = { x: number; z: number; r: number; h: number };
 export type Box = { x0: number; x1: number; z0: number; z1: number; y0: number; y1: number };
 export type Hill = { x: number; z: number; r: number; h: number };
+/**
+ * A ramp (or a too-steep bank): a solid wedge over a rectangle on the floor. Its top rises in a
+ * straight line along z from 0 at one end to `h` at the other (`rise` −1: highest at z0, rising
+ * toward −z; +1: highest at z1). The high end is a vertical face. Walkable only if its slope is 40°
+ * or less (see ground.ts).
+ */
+export type Ramp = { x0: number; x1: number; z0: number; z1: number; h: number; rise: -1 | 1 };
 
 export type World = {
-  id: "sandbox-v1";
+  id: "sandbox-v1" | "sandbox-v2";
   /** Soft edge: beyond it the dragon is steered back toward the centre. */
   edge: number;
   /** Hard edge: positions are clamped here. */
@@ -19,6 +26,8 @@ export type World = {
   pillars: Pillar[];
   /** Thin, cable-like poles to fly between (same collision as pillars). */
   poles: Pillar[];
+  /** Ramps and banks (M2b, sandbox v2 only; empty in sandbox v1). */
+  ramps: Ramp[];
   /** The pool is drawn only; its surface is the floor until swimming arrives in M2c. */
   pool: { x0: number; x1: number; z0: number; z1: number; depth: number };
   start: { x: number; y: number; z: number; yaw: number };
@@ -46,9 +55,42 @@ export const SANDBOX: World = {
     { x: 12_000, z: -5_000, r: 700, h: 35_000 },
     { x: 22_000, z: -5_000, r: 700, h: 35_000 },
   ],
+  ramps: [],
   pool: { x0: 30_000, x1: 130_000, z0: 70_000, z1: 130_000, depth: 12_000 },
   start: { x: 0, y: 10_000, z: 120_000, yaw: 32_768 }, // facing −z, toward the deck
 };
+
+/**
+ * M2b sandbox: sandbox v1 plus two ramps and a steep bank. Sandbox v1 stays unchanged so M2a
+ * recordings keep replaying exactly.
+ */
+export const SANDBOX_V2: World = {
+  ...SANDBOX,
+  id: "sandbox-v2",
+  ramps: [
+    // Ramp A: about 20° (15 m over 41 m), from the floor at z = +1 m up to the deck top at z = −40 m.
+    // As wide as the deck, so its sides continue the deck's sides and leave no corner pocket to get
+    // wedged in.
+    { x0: -40_000, x1: 40_000, z0: -40_000, z1: 1_000, h: 15_000, rise: -1 },
+    // Ramp B: about 30° (15 m over 26 m), free-standing; its high end is a 15 m drop.
+    { x0: 95_000, x1: 107_000, z0: -121_000, z1: -95_000, h: 15_000, rise: -1 },
+    // Steep bank: about 55° (10 m over 7 m); too steep to walk.
+    { x0: -130_000, x1: -110_000, z0: -107_000, z1: -100_000, h: 10_000, rise: -1 },
+  ],
+};
+
+/** Height of a ramp's top at z (clamped to the ramp's length). Integers only. */
+export function rampHeight(r: Ramp, z: number): number {
+  const len = r.z1 - r.z0;
+  const cz = z < r.z0 ? r.z0 : z > r.z1 ? r.z1 : z;
+  const along = r.rise < 0 ? r.z1 - cz : cz - r.z0;
+  return Math.trunc((r.h * along) / len);
+}
+
+/** True when (x, z) is over the ramp's rectangle (edges included). */
+export function overRamp(r: Ramp, x: number, z: number): boolean {
+  return x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1;
+}
 
 /** Ground height at (x, z): the floor (0) or the hill, a smooth dome. Integers only. */
 export function groundHeight(w: World, x: number, z: number): number {

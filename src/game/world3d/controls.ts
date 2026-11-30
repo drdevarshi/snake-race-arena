@@ -47,8 +47,9 @@ export function decodeInput(code: number): InputFrame {
 
 /** A recorded run: which world and dragon size, and the input changes as [tick, code] pairs. */
 export type InputLog = {
-  version: 1;
-  world: "sandbox-v1";
+  /** 1: M2a rules on sandbox v1 (kept for M2a regression). 2: M2b rules (Air, Ground, Falling) on sandbox v2. */
+  version: 1 | 2;
+  world: "sandbox-v1" | "sandbox-v2";
   size: 12 | 20;
   /** Number of ticks the run lasted. */
   ticks: number;
