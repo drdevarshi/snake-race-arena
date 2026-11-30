@@ -4,7 +4,7 @@
 > **Only sections marked APPROVED may be implemented.** Vision and roadmap are in [`Plan.md`](./Plan.md); progress is in [`Tasks.md`](./Tasks.md).
 > **Approved decisions are never changed silently.** Every change is added to §2 with its date, reason and the owner's approval.
 >
-> Last updated: 30 Nov 2026 · main at `ce2556d`
+> Last updated: 30 Nov 2026 · main at `b559483`
 
 ## Contents
 
@@ -15,7 +15,7 @@
 5. Dragon Lab M1: first light (COMPLETED)
 6. World engine: shared rules for all 3D milestones (APPROVED)
 7. M2a: Free-flight sandbox (COMPLETED; merged into main at ce2556d)
-8. M2b: Ground and landing (APPROVED FOR PLANNING; implementation plan awaiting separate owner approval)
+8. M2b: Ground and landing (APPROVED; implementation authorized 30 Nov)
 9. Later milestones (PROPOSED, not specified)
 
 ---
@@ -79,6 +79,7 @@
 | 30 Nov | — | M2b criteria revised: B5 (supported segments rest, unsupported ones drape, never forced onto a narrow pillar, the head is authoritative); B7 (seeded, reproducible stress runs with failure reports); B8 (computed maximum fall time); B11 (reference camera framing for 12 m and 20 m, blending and smoothness instead of a 2 m-per-tick limit, device checks); B12 (keep the actual M2a v1 regression tests; v2 deterministic; cross-device). M2b remains APPROVED FOR PLANNING only | Owner review of the M2b plan | Owner |
 | 30 Nov | — | M2b criteria refined after independent review of PR #7: B4 gets explicit per-tick rules derived from the 20 ms tick, approved speeds, gravity and M2a rates; B5 defines support (walkable tops directly beneath, within 0.5 m reach; nothing overhead), support while moving, settling within 0.5 s, and no penetration; B7 gets explicit stuck thresholds (0.5 × E free, 0.2 × E with contact, windows under 1 m not judged). Landing now stops exactly at resting height (no 0.3 s blend), and forward speed eases at the M2a brake rate. M2b remains APPROVED FOR PLANNING only | Independent ChatGPT review findings | Owner |
 | 30 Nov | — | Further refinement before applying: B8's maximum fall time now accounts for a positive starting vertical speed from uphill slopes (u = 280 mm × tan 40°), is derived from the world's height range, g, terminal speed and a 1 s steep-face allowance, and is tested from uphill, flat and downhill edges. B7 contact is counted per tick (requirement 0.5 × E_free + 0.2 × E_contact), so a brief collision can't relax a whole window, and the checker is unit-tested. Vertical walls never start Falling | Owner review of the PR #7 patch | Owner |
+| 30 Nov | — | PR #7 merged at `b559483`. M2b plan and B1–B14 approved and implementation authorized ("approve M2b plan and authorize implementation") | — | Owner |
 | Open | D5 | Breath limit under water (recommend none at first) | — | Needed by M2c |
 | Open | D6 | Car hits in Challenge (recommend stumble and lose time) | — | Needed by M2d |
 | Open | D8 | Dragon size next to the bridge, 12 m or 20 m (switch in the sandbox) | — | Needed by M3 |
@@ -257,9 +258,9 @@ Known limitations: the P3 review follow-ups are **pending, not completed**. They
 
 ## 8. M2b: Ground and landing
 
-**Status: APPROVED FOR PLANNING. The implementation plan is awaiting separate owner approval. M2b implementation is NOT authorized.**
+**Status: APPROVED. The plan and criteria B1–B14 were approved and implementation was authorized by the owner on 30 Nov.**
 
-> No branch, code, commits or PR until the owner explicitly approves this section and authorizes implementation. On 30 Nov the owner approved the five settings first proposed by Claude (§8.2) and asked for revised criteria B5, B7, B8, B11 and B12. Those revisions are below.
+> History: on 30 Nov the owner approved the five settings first proposed by Claude (§8.2), had criteria B4, B5, B7, B8, B11 and B12 revised and refined, then approved the plan and authorized implementation.
 
 ### 8.1 Goal
 The dragon can:
@@ -321,7 +322,7 @@ The supported parts of the body rest on the ground, nothing snaps between modes,
   - **Version 2 logs** (`sandbox-v2`) use the M2b rules; the state hash adds the mode and ground state.
   - Input codes are unchanged.
 
-### 8.4 Acceptance criteria (revised 30 Nov; awaiting owner approval)
+### 8.4 Acceptance criteria (approved 30 Nov)
 
 | # | Criterion | How it is checked |
 |---|---|---|

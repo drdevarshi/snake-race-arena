@@ -4,16 +4,16 @@
 > **Rule:** nothing is marked done because code was written. A task is done only when its verification is recorded (tests, device checks, review and merge, as the task requires).
 > Status labels (PROPOSED, APPROVED, COMPLETED) are defined in [`Plan.md`](./Plan.md). Requirements are in [`Spec.md`](./Spec.md).
 >
-> Last updated: 30 Nov 2026 · main at `ce2556d`
+> Last updated: 30 Nov 2026 · main at `b559483`
 
 ## 1. Snapshot
 
 | | |
 |---|---|
-| `main` | `ce2556d` (Merge PR #6, M2a) |
-| Current milestone | **M2b Ground and landing:** APPROVED FOR PLANNING; the implementation plan (`Spec.md` §8) is awaiting separate owner approval. **Implementation not authorized** |
+| `main` | `b559483` (Merge PR #7, documentation system) |
+| Current milestone | **M2b Ground and landing:** APPROVED. The plan and criteria B1–B14 (`Spec.md` §8) were approved and implementation was authorized by the owner on 30 Nov. In progress on `m2b/ground-and-landing` |
 | Next on the Platform track | P4 Competitions: PROPOSED, no spec yet |
-| Open PRs | #3, #4 (Classic Mode phone fixes); #7 (this documentation system). See §7 |
+| Open PRs | #3, #4 (Classic Mode phone fixes). See §7 |
 | CI | "TypeScript, Tests and Build" on every push and on PRs into main |
 
 ## 2. Completed milestones
@@ -25,13 +25,14 @@
 | P3 | Classic snake engine and gameplay | — | before PR #1 | 16 engine tests; owner |
 | — | CI quality checks | #1 | `c184682` | CI |
 | — | AI collaboration rules (AGENTS.md, CLAUDE.md, templates) | #2 | `1e92a2f` | Owner |
+| — | Documentation system (Plan.md, Spec.md, Tasks.md; updated AGENTS.md, CLAUDE.md, README, PR template) | #7 | `b559483` | CI green; ChatGPT review; owner approval and merge |
 | D0 | Dragon feasibility study (Phase 0 report) | — (report artifact) | — | Owner approval |
 | M1 | Dragon Lab first light | #5 | `36dbae5` | Automated tests; device benchmarks reported by the owner; ChatGPT code review; owner merge |
 | M2a | Free-flight sandbox | #6 | `ce2556d` | **COMPLETED (merged into main at `ce2556d`).** 104 tests and CI green; device results reported by the owner (see §6); ChatGPT code review; owner sign-off ("it looks good") |
 
 ## 3. Current milestone: M2b Ground and landing
 
-**Status: APPROVED FOR PLANNING (30 Nov). The implementation plan is awaiting separate owner approval. M2b implementation has NOT been authorized**: no branch, no code.
+**Status: APPROVED (30 Nov).** The owner approved the plan and criteria B1–B14 and authorized implementation ("approve M2b plan and authorize implementation"). Work is on branch `m2b/ground-and-landing` from `b559483`. Not COMPLETED until §3.3 is verified and the owner merges.
 
 ### 3.1 Pending approvals (owner)
 - [x] Backing up on the ground at up to 2 m/s (approved 30 Nov)
@@ -39,11 +40,11 @@
 - [x] Gravity of 10 m/s², at most 30 m/s down (approved 30 Nov)
 - [x] Ground speed behaviour (ease to 5 m/s after landing; releasing the stick holds speed; W toward 8; boost 14) (approved 30 Nov)
 - [x] Landing condition (15 m/s or slower, or Down held) (approved 30 Nov)
-- [ ] The revised M2b plan and acceptance criteria B1–B14, as a whole. Revised 30 Nov: B5, B7, B8, B11 and B12 at the owner's request; then B4, B5 and B7 refined after the independent review of PR #7, and B7 and B8 refined again at the owner's review of that patch
-- [ ] Explicit authorization to start M2b implementation
+- [x] The revised M2b plan and acceptance criteria B1–B14, as a whole (approved 30 Nov). Revised 30 Nov: B5, B7, B8, B11 and B12 at the owner's request; then B4, B5 and B7 refined after the independent review of PR #7, and B7 and B8 refined again at the owner's review of that patch
+- [x] Explicit authorization to start M2b implementation (30 Nov)
 
-### 3.2 Implementation tasks (not authorized; listed for planning only)
-- [ ] Branch `m2b/ground-and-landing` from `main` (`ce2556d`)
+### 3.2 Implementation tasks (authorized 30 Nov)
+- [x] Branch `m2b/ground-and-landing` from `main` (`b559483`)
 - [ ] `world3d/ground.ts`: walkable surfaces, integer slope test, ride height
 - [ ] Sandbox v2 shapes (Ramp A, Ramp B, steep bank); keep sandbox v1
 - [ ] Engine modes Air, Ground and Falling; landing, ground movement, slopes, falling, take-off
@@ -82,7 +83,7 @@ Items F1–F7 are M2a review follow-ups: **pending, not completed**, deferred by
 | F11 | Vitest warns about `__dirname` in `vitest.config.mts` | Maintenance | P3 | Open (separate authorization needed) |
 | F12 | `npm run lint` has no ESLint configuration | Maintenance | P3 | Open (separate authorization needed; adding ESLint would change dependencies) |
 
-## 5. Automated test status (main `ce2556d`)
+## 5. Automated test status (main `b559483`; unchanged since `ce2556d`)
 
 | Suite | Tests | Status |
 |---|---|---|
@@ -113,7 +114,7 @@ The results below were reported by the owner from tests on their own devices, wi
 | [#4](https://github.com/drdevarshi/snake-race-arena/pull/4) | `fix/arena-mobile-layout` | `fix(arena): compact Game Arena layout on phones` | **OPEN.** Opened against the earlier main `1e92a2f` | — |
 | #5 | `phase-1/dragon` | Dragon Lab M1 | Merged | `36dbae5` |
 | #6 | `m2a/free-flight-sandbox` | M2a free-flight sandbox | Merged | `ce2556d` |
-| [#7](https://github.com/drdevarshi/snake-race-arena/pull/7) | `docs/project-documentation` | Documentation system: `Plan.md`, `Spec.md`, `Tasks.md`; updated `AGENTS.md`, `CLAUDE.md`, `README.md` and the PR template (documentation only) | **OPEN.** Based on `ce2556d`; CI green. Update to Merged with its merge commit once the owner merges it | — |
+| [#7](https://github.com/drdevarshi/snake-race-arena/pull/7) | `docs/project-documentation` | Documentation system: `Plan.md`, `Spec.md`, `Tasks.md`; updated `AGENTS.md`, `CLAUDE.md`, `README.md` and the PR template (documentation only) | Merged | `b559483` |
 
 Merged branches (`chore/*`, `phase-1/dragon`, `m2a/free-flight-sandbox`) can be deleted on GitHub whenever the owner wishes.
 
