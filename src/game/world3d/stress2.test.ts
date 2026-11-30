@@ -9,77 +9,20 @@
  */
 import { describe, expect, it } from "vitest";
 import { encodeInput, NEUTRAL, type InputFrame } from "./controls";
-import { HEAD_RADIUS, type FlightState } from "./flight";
-import { surfaceAt } from "./ground";
-import { createWorldFlight, GROUND, maxFallTicks, MODE, stepWorld } from "./movement";
+import type { FlightState } from "./flight";
+import { maxFallTicks, stepWorld } from "./movement";
 import { rules2Checker } from "./testkit/rules2Checks";
+import { BASE_SEED, nextInput, setupRun } from "./testkit/stressRuns";
+export { BASE_SEED };
 import { SANDBOX_V2 } from "./world";
 
-export const BASE_SEED = 20_261_130;
 const RUNS = Number(process.env.STRESS_RUNS ?? 10_000);
 const TICKS = 1500; // 30 s
-const ONLY = process.env.STRESS_RUN !== undefined ? Number(process.env.STRESS_RUN) : null;
-
-/** Small seeded generator for test inputs only (the engine itself never uses randomness). */
-export function rng(seed: number) {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 const W = SANDBOX_V2;
 const FALL_LIMIT = maxFallTicks(W);
 
-/** Interesting places to start: ramps, the deck, pillar tops, the bank, the hill, open floor. */
-const SPOTS: [number, number][] = [
-  [0, 10_000], // foot of Ramp A
-  [0, -50_000], // the deck
-  [101_000, -100_000], // Ramp B
-  [-120_000, -95_000], // in front of the steep bank
-  [-90_000, 60_000], // the hill
-  [-35_000, 15_000], // a pillar
-  [80_000, -40_000], // the tallest pillar
-  [17_000, 2_000], // among the poles
-];
-
 type Failure = { what: string; tick: number; s: FlightState; input: InputFrame };
-
-function setupRun(i: number) {
-  const r = rng(BASE_SEED + i);
-  const size: 12 | 20 = i % 2 === 0 ? 12 : 20;
-  const R = HEAD_RADIUS[size];
-  const s = createWorldFlight(W, 2);
-  const [sx, sz] = SPOTS[Math.floor(r() * SPOTS.length)];
-  s.x = sx + Math.floor((r() - 0.5) * 60_000);
-  s.z = sz + Math.floor((r() - 0.5) * 60_000);
-  s.yaw = Math.floor(r() * 65536);
-  s.speed = Math.floor(r() * 400);
-  const onGround = r() < 0.4;
-  const sup = surfaceAt(W, s.x, s.z, 200_000, R);
-  if (onGround && sup.walkable) {
-    s.mode = MODE.ground;
-    s.y = sup.top + R;
-    s.speed = Math.floor(r() * GROUND.max);
-  } else {
-    s.y = sup.top + R + 1_000 + Math.floor(r() * 40_000);
-  }
-  return { r, size, R, s };
-}
-
-function nextInput(r: () => number): InputFrame {
-  return {
-    turn: Math.floor(r() * 17) - 8,
-    throttle: r() < 0.6 ? Math.floor(r() * 9) : -Math.floor(r() * 9),
-    up: r() < 0.15,
-    down: r() < 0.35,
-    boost: r() < 0.1,
-  };
-}
+const ONLY = process.env.STRESS_RUN !== undefined ? Number(process.env.STRESS_RUN) : null;
 
 /** Runs one stress run; returns its failures (empty when it passes) and its input log. */
 export function runOne(i: number) {

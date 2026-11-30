@@ -6,6 +6,7 @@ import { Matrix4, PointLight, Vector3, type ShaderMaterial } from "three";
 import { updateBodyGeometry } from "./bodyGeometry";
 import { HeadPath, computeFramesInto, samplePathInto, type Frame, type Vec3 } from "./bodyPath";
 import { BODY_LENGTH, build, type Built } from "./dragonBuild";
+import { createSupportState, supportBody, type BodyContext } from "./bodySupport";
 import { createFollowState, followStep } from "./follow";
 import { createRoute, slitherAt } from "./route";
 import { SKINS, type SkinId } from "./skins";
@@ -19,7 +20,16 @@ const SPEED = 2.3;
  * `yaw` (radians, 0 faces +z) lays the body out straight behind the head whenever `reset`
  * changes (a new flight or a replay); `bank` (radians) leans the head into turns.
  */
-export type DragonFollow = { x: number; y: number; z: number; yaw: number; bank: number; reset: number };
+export type DragonFollow = {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  bank: number;
+  reset: number;
+  /** Version 2 flights: the world and mode, so the body rests on surfaces and hangs over edges (B5). */
+  ground?: BodyContext;
+};
 
 export type DragonProps = {
   skinId: SkinId;
@@ -36,7 +46,7 @@ export function Dragon({ skinId, quality, paused, follow, scale = 1 }: DragonPro
   const route = useMemo(() => createRoute(), []);
   const light = useRef<PointLight>(null);
   // Motion state lives in refs: it changes every frame and must not re-render React.
-  const sim = useRef({ s: 0, time: 0, path: new HeadPath(BODY_LENGTH + 2, 0.008), follow: createFollowState(BODY_LENGTH) });
+  const sim = useRef({ s: 0, time: 0, path: new HeadPath(BODY_LENGTH + 2, 0.008), follow: createFollowState(BODY_LENGTH), support: createSupportState() });
 
   // Build GPU resources in an effect so Strict Mode's mount → unmount → mount stays balanced.
   // Rebuilt only when the quality tier changes; skin changes are applied in place below.
@@ -81,6 +91,8 @@ export function Dragon({ skinId, quality, paused, follow, scale = 1 }: DragonPro
     const f = follow?.current;
     if (follow) {
       if (!f) return;
+      // A restart or replay lays the body out afresh: forget which rings were resting or hanging.
+      if (f.reset !== st.follow.reset) st.support = createSupportState();
       followStep(st.follow, { x: f.x / scale, y: f.y / scale, z: f.z / scale, yaw: f.yaw, reset: f.reset }, BODY_LENGTH);
       if (!paused) st.time += dt;
     } else if (!paused) {
@@ -92,6 +104,8 @@ export function Dragon({ skinId, quality, paused, follow, scale = 1 }: DragonPro
     const spacing = BODY_LENGTH / (rings - 1);
     const { pts, frames, radii } = built.work;
     samplePathInto(follow ? st.follow.path : st.path, pts, spacing);
+    // Version 2: rest the body on surfaces and let it hang over edges (visual only, B5).
+    if (f?.ground) supportBody(st.support, pts, radii, spacing, scale, paused ? 0 : dt, f.ground, st.follow.path);
     computeFramesInto(pts, frames);
     updateBodyGeometry(built.body.geometry, pts, frames, radii);
 
