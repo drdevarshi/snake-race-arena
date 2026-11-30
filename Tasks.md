@@ -13,7 +13,7 @@
 | `main` | `ce2556d` (Merge PR #6, M2a) |
 | Current milestone | **M2b Ground and landing:** APPROVED FOR PLANNING; the implementation plan (`Spec.md` §8) is awaiting separate owner approval. **Implementation not authorized** |
 | Next on the Platform track | P4 Competitions: PROPOSED, no spec yet |
-| Open PRs | #3, #4 (Classic Mode phone fixes; see §7) |
+| Open PRs | #3, #4 (Classic Mode phone fixes); #7 (this documentation system). See §7 |
 | CI | "TypeScript, Tests and Build" on every push and on PRs into main |
 
 ## 2. Completed milestones
@@ -113,6 +113,7 @@ The results below were reported by the owner from tests on their own devices, wi
 | [#4](https://github.com/drdevarshi/snake-race-arena/pull/4) | `fix/arena-mobile-layout` | `fix(arena): compact Game Arena layout on phones` | **OPEN.** Opened against the earlier main `1e92a2f` | — |
 | #5 | `phase-1/dragon` | Dragon Lab M1 | Merged | `36dbae5` |
 | #6 | `m2a/free-flight-sandbox` | M2a free-flight sandbox | Merged | `ce2556d` |
+| [#7](https://github.com/drdevarshi/snake-race-arena/pull/7) | `docs/project-documentation` | Documentation system: `Plan.md`, `Spec.md`, `Tasks.md`; updated `AGENTS.md`, `CLAUDE.md`, `README.md` and the PR template (documentation only) | **OPEN.** Based on `ce2556d`; CI green. Update to Merged with its merge commit once the owner merges it | — |
 
 Merged branches (`chore/*`, `phase-1/dragon`, `m2a/free-flight-sandbox`) can be deleted on GitHub whenever the owner wishes.
 
