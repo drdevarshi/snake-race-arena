@@ -10,11 +10,10 @@
 import { describe, expect, it } from "vitest";
 import { encodeInput, NEUTRAL, type InputFrame } from "./controls";
 import { HEAD_RADIUS, type FlightState } from "./flight";
-import { mulQ } from "./fixed";
-import { surfaceAt, TAN40_Q16 } from "./ground";
-import { createWorldFlight, FALL, GROUND, maxFallTicks, MODE, stepWorld } from "./movement";
-import { judgeWindow, WINDOW, type TickSample } from "./stuck";
-import { groundHeight, overRamp, rampHeight, SANDBOX_V2 } from "./world";
+import { surfaceAt } from "./ground";
+import { createWorldFlight, GROUND, maxFallTicks, MODE, stepWorld } from "./movement";
+import { rules2Checker } from "./testkit/rules2Checks";
+import { SANDBOX_V2 } from "./world";
 
 export const BASE_SEED = 20_261_130;
 const RUNS = Number(process.env.STRESS_RUNS ?? 10_000);
@@ -90,13 +89,10 @@ export function runOne(i: number) {
   const changes: [number, number][] = [];
   let input: InputFrame = NEUTRAL;
   let nextChange = 0;
-  let fallTicks = 0;
-  let window: TickSample[] = [];
-  let judged = 0;
   const fail = (what: string, t: number) => {
     if (failures.length < 3) failures.push({ what, tick: t, s: { ...s }, input });
   };
-  const solids = [...W.pillars, ...W.poles];
+  const checker = rules2Checker(W, R);
 
   for (let t = 0; t < TICKS; t++) {
     if (t === nextChange) {
@@ -108,78 +104,10 @@ export function runOne(i: number) {
     const contactsBefore = s.contacts;
     stepWorld(s, input, cfg);
     if (process.env.TRACE_RUN && Number(process.env.TRACE_RUN) === i && t >= Number(process.env.TRACE_FROM ?? 0) && t < Number(process.env.TRACE_FROM ?? 0) + Number(process.env.TRACE_N ?? 40)) console.log(`tr t${t} m${s.mode} (${s.x}, ${s.y}, ${s.z}) spd ${s.speed} vy ${s.vy} yaw ${s.yaw} c${s.contacts} in ${JSON.stringify(input)}`);
-    const contact = s.contacts !== contactsBefore || Math.abs(s.x) > W.edge || Math.abs(s.z) > W.edge;
-
-    // Every state field is a finite integer and never -0.
-    for (const v of [s.x, s.y, s.z, s.yaw, s.pitch, s.bank, s.speed, s.vy]) if (!Number.isInteger(v) || Object.is(v, -0)) fail("non-integer or -0 state", t);
-
-    // B7 (b): never below a surface or inside a solid.
-    for (const p of solids) {
-      const rr = p.r + R;
-      if ((s.x - p.x) ** 2 + (s.z - p.z) ** 2 < rr * rr && s.y < p.h + R) fail("inside a pillar or pole", t);
-    }
-    const b = W.deck;
-    {
-      // Rules 2 treat the deck as a solid box against a round head (distance to its nearest point).
-      const ex = s.x - Math.max(b.x0, Math.min(b.x1, s.x));
-      const ey = s.y - Math.max(b.y0, Math.min(b.y1, s.y));
-      const ez = s.z - Math.max(b.z0, Math.min(b.z1, s.z));
-      if (ex * ex + ey * ey + ez * ez < R * R) fail("inside the deck", t);
-    }
-    for (const rp of W.ramps) {
-      // On the ground, climbing onto a ramp's edge is a step (up to 0.3 m, climbed like a 40° ramp, B4 c).
-      const allowance = s.mode === MODE.ground ? GROUND.stepUp : 0;
-      if (s.x > rp.x0 - R && s.x < rp.x1 + R && s.z > rp.z0 - R && s.z < rp.z1 + R && s.y < rampHeight(rp, s.z) + R - allowance) fail("inside a ramp or the bank", t);
-    }
-    if (s.y < groundHeight(W, s.x, s.z) + R) fail("below the floor or hill", t);
-    if (Math.abs(s.x) > W.hardEdge || Math.abs(s.z) > W.hardEdge || s.y > W.ceiling) fail("outside the world", t);
-    // Resting on the ground means exactly on a walkable surface under the head.
-    if (s.mode === MODE.ground) {
-      const sup = surfaceAt(W, s.x, s.z, s.y, R, true);
-      // Resting on it, or within a step's height of it while stepping onto an edge (B4 c).
-      if (s.y - R < sup.top - GROUND.stepUp || s.y - R > sup.top + GROUND.stepDown) fail("ground mode not on walkable ground", t);
-    }
-
-    // B4: per-tick rules.
-    const h = Math.round(Math.hypot(s.x - prev.x, s.z - prev.z));
-    const dy = s.y - prev.y;
-    if (Math.abs(s.speed - prev.speed) > GROUND.brake) fail("forward speed jumped", t);
-    if (prev.mode === MODE.ground && s.mode === MODE.ground) {
-      const slope = mulQ(h, TAN40_Q16) + 2;
-      if (dy > slope) fail("ground rise faster than 40°", t);
-      if (dy < -Math.max(slope, Math.abs(prev.vy) + FALL.gravity + 2)) fail("ground drop too fast", t);
-    }
-    if ((prev.mode === MODE.ground || prev.mode === MODE.falling) && s.mode === MODE.falling && !contact) {
-      if (s.vy !== Math.max(prev.vy - FALL.gravity, FALL.terminal)) fail("falling speed not gravity", t);
-    }
-    if (s.mode === MODE.air) {
-      // At most 12 m/s, or (just after leaving the ground or a fall faster than that) converging to it.
-      if (Math.abs(s.vy) > 240 && !(prev.mode !== MODE.air || Math.abs(s.vy) < Math.abs(prev.vy))) fail("air vertical speed over 12 m/s", t);
-      if (!contact && s.vy - prev.vy > 12) fail("air climb acceleration over the M2a rate", t);
-      if (prev.mode !== MODE.air && !contact && s.vy - prev.vy > 12) fail("take-off too abrupt", t);
-    }
-    if (prev.mode === MODE.air && s.mode === MODE.ground) {
-      const sup = surfaceAt(W, s.x, s.z, s.y, R);
-      if (s.y !== sup.top + R) fail("landing not at rest height", t);
-    }
-
-    // B8: every fall resolves within the derived limit, and descends once rising has stopped.
-    if (s.mode === MODE.falling) {
-      fallTicks++;
-      if (fallTicks > FALL_LIMIT) fail(`falling longer than ${FALL_LIMIT} ticks`, t);
-    } else fallTicks = 0;
-
-    // B7 (c): never stuck.
-    if (window.length === 0) window.push({ x: prev.x, y: prev.y, z: prev.z, speed: 0, mode: prev.mode, contact: false });
-    window.push({ x: s.x, y: s.y, z: s.z, speed: s.speed, mode: s.mode, contact });
-    if (window.length === WINDOW + 1) {
-      const res = judgeWindow(window);
-      if (res.judged) judged++;
-      if (!res.ok) fail(`stuck: moved ${Math.round(Math.sqrt(res.displacement2))} mm, needed ${Math.round(res.required10 / 10)} mm (E_free ${res.eFree}, E_contact ${res.eContact})`, t);
-      window = [{ ...window[window.length - 1], speed: 0, contact: false }];
-    }
+    const broken = checker.step(prev, s, input, contactsBefore);
+    for (const what of broken) fail(what, t);
   }
-  return { failures, size, log: { version: 2 as const, world: "sandbox-v2" as const, size, ticks: TICKS, changes }, judged };
+  return { failures, size, log: { version: 2 as const, world: "sandbox-v2" as const, size, ticks: TICKS, changes }, judged: checker.judged() };
 }
 
 function report(i: number, res: ReturnType<typeof runOne>): string {
