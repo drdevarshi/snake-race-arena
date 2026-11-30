@@ -67,4 +67,3 @@ export function nextInput(r: () => number): InputFrame {
     boost: r() < 0.1,
   };
 }
-

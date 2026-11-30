@@ -119,7 +119,7 @@ Run `npm test` after adding a course. A bot plays every course start to finish a
 Unlisted test pages for the 3D Dragon Adventure (see `Plan.md`). They are `noindex` and not linked from the menu.
 
 - `/dragon-lab`: the M1 dragon showcase, with skins, quality tiers, stats and a 30 s benchmark.
-- `/dragon-lab/flight`: the M2a free-flight sandbox.
+- `/dragon-lab/flight`: the 3D sandbox: free flight (M2a) plus ground, falling and landing (M2b, version 2 flights).
   - Keyboard: W/S speed, A/D or ←/→ turn, ↑ or Space up, ↓, Shift or C down, E boost, P pause/resume, R restart.
   - Phone: joystick plus Up, Down and Boost buttons.
   - Debug panel: Replay last 60 s, Run test flights and the benchmark.
@@ -140,7 +140,7 @@ src/
     create/ leaderboard/ shop/ spin/                                  Placeholders (later phases)
   game/                     Game code. Only the engine files below are pure and deterministic
     types.ts engine.ts replay.ts course.ts courses/ engine.test.ts   Classic Mode engine (deterministic, shared by browser + server)
-    world3d/                3D world engine (deterministic): fixed-point integers, flight rules, collision, replay
+    world3d/                3D world engine (deterministic): fixed-point integers, flight, ground and falling rules, collision, replay
     dragon/                 Visual/presentation layer, not an engine: Dragon Lab dragon, body path, materials, scene (three.js)
     flight/                 Visual/presentation layer, not an engine: flight sandbox session, camera, controls, scene, page client
   components/

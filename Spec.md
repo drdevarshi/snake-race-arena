@@ -80,6 +80,7 @@
 | 30 Nov | — | M2b criteria refined after independent review of PR #7: B4 gets explicit per-tick rules derived from the 20 ms tick, approved speeds, gravity and M2a rates; B5 defines support (walkable tops directly beneath, within 0.5 m reach; nothing overhead), support while moving, settling within 0.5 s, and no penetration; B7 gets explicit stuck thresholds (0.5 × E free, 0.2 × E with contact, windows under 1 m not judged). Landing now stops exactly at resting height (no 0.3 s blend), and forward speed eases at the M2a brake rate. M2b remains APPROVED FOR PLANNING only | Independent ChatGPT review findings | Owner |
 | 30 Nov | — | Further refinement before applying: B8's maximum fall time now accounts for a positive starting vertical speed from uphill slopes (u = 280 mm × tan 40°), is derived from the world's height range, g, terminal speed and a 1 s steep-face allowance, and is tested from uphill, flat and downhill edges. B7 contact is counted per tick (requirement 0.5 × E_free + 0.2 × E_contact), so a brief collision can't relax a whole window, and the checker is unit-tested. Vertical walls never start Falling | Owner review of the PR #7 patch | Owner |
 | 30 Nov | — | PR #7 merged at `b559483`. M2b plan and B1–B14 approved and implementation authorized ("approve M2b plan and authorize implementation") | — | Owner |
+| 30 Nov | — | M2b implementation delivered for review on `m2b/ground-and-landing`. Interpretations and known gaps are listed in §8.6 (items 1–14) | Implementation | **Pending owner** |
 | Open | D5 | Breath limit under water (recommend none at first) | — | Needed by M2c |
 | Open | D6 | Car hits in Challenge (recommend stumble and lose time) | — | Needed by M2d |
 | Open | D8 | Dragon size next to the bridge, 12 m or 20 m (switch in the sandbox) | — | Needed by M3 |
@@ -340,6 +341,32 @@ The supported parts of the body rest on the ground, nothing snaps between modes,
 | B12 | **Replay (versions 1 and 2).** (a) The actual M2a replay regression tests are kept, not just the three codes: the golden-hash test for `460844fa` / `ef74a4f3` / `5938312f`, the bump checks, the one-tick-change check, the encode/decode and validation tests, the session tests (replay from start, Replay last 60 s, playback), and the M2a stress flights. All run on version 1 logs and must pass unchanged. (b) Version 1 logs always use the original M2a rules and sandbox v1. (c) Version 2 replays the new ground mechanics deterministically: three new scripted v2 flights (landing and walking; Ramp A onto the deck, falling off an edge and take-off while moving; landing on a pillar top, walking off and the steep bank) have golden codes, and replay twice gives the same hash. (d) Replay last 60 s ends on the live hash in Air, Ground and Falling. (e) Run test flights shows all six codes (three v1, three v2), which must match in Node, laptop Chrome and iPhone 13 Safari | Tests; your devices |
 | B13 | iPhone 13 Medium ≥ 30 FPS and laptop High ≥ 55 FPS, with actual numbers reported; no quality reduction without a documented trade-off and your approval | 30 s benchmark on your devices |
 | B14 | The three-person test is completed with the checklist, and you sign off on landing, walking, slopes, take-off and the camera | Your notes in the PR |
+
+### 8.6 As built, interpretations and open decisions (implementation on `m2b/ground-and-landing`, for owner review)
+
+Nothing in this section changes an approved criterion or threshold. Each item says what the implementation does where §8.3–8.4 left room for interpretation, or where a limit is not fully met; each needs the owner's decision before M2b is COMPLETED.
+
+**Engine (rules 2, sandbox v2).** Integer-only, deterministic; version 1 logs replay with the unchanged M2a rules on sandbox v1 (all M2a tests pass unchanged). Golden codes of the three v2 flights: `land-and-walk` `32987e9c`, `ramp-deck-edge-takeoff` `d7d10ef8`, `pillar-top-and-steep-bank` `0d5b291a`. The 10,000-run v2 stress test passes (base seed 20,261,130; longest possible fall 298 ticks; about 196,000 one-second windows judged).
+
+Interpretations (owner to confirm):
+1. **Head support is a footprint.** The head rests on the highest walkable point under a disc of its own radius (strict at the rim), so it can rest on an edge and step from a ramp onto the deck. On a slope this holds the head a little higher than a ball resting on the slope would be (12 m dragon on Ramp B: about 0.25 m).
+2. **Settling after landing** (ease to 5 m/s) applies only after landings faster than 5 m/s; a slower landing keeps its speed (releasing the stick holds speed).
+3. **B4 (a):** when the head moves sideways into a slope, the push-out can exceed vy; it is bounded by the movement made into the surface during that tick.
+4. **B7 windows that switch between moving forwards and backing up are not judged** (their net displacement says nothing about being stuck), in addition to windows under 1 m.
+5. **Ramp A is as wide as the deck** (80 m), so its sides continue the deck's sides and leave no corner pocket to wedge in.
+6. **Steps onto a ramp's edge** (up to 0.3 m) are climbed like a 40° ramp, as B4 (c) says for steps.
+7. **Walls on the ground** turn the dragon along them at about 165°/s (faster than steering, 120°/s), so holding a turn into a wall slides along it; where two surfaces meet in a concave corner the dragon turns out at about 330°/s.
+8. **Rules 2 collisions** treat the deck's edges as round (a ball against a box), run a second pass for concave pockets (under the deck's front, behind Ramp A) and use the steep bank's footprint to stop the head before it touches the face. These apply in Air too, so version 2 Air differs from M2a only at those edges and pockets (B2).
+
+**Body (B5)**, visual only:
+9. **Neck:** within 1.5 × the head's radius behind the head, resting rings ease up to the head's height, so the neck meets the head without a kink where the engine holds the head higher (item 1). Rule (a) is checked for all other rings.
+10. **Resting on a ramp:** a ring rests slightly higher than surface + r (at most 1.1 r; 6% on Ramp B, none on Ramp A) so that it stays at least 0.92 r from the slope, as rule (d) requires.
+11. **Known gap, B5 (c)/(a) while the head falls over an edge** (deck edge, Ramp B's drop): bends at hanging rings reach about 42–53° (limit 30°) on some frames, spacing reaches 6–13% (limit 5%) on a few, and a ring on the edge line can sit up to 0.18 r above the surface for a moment. On the floor, hill, Ramp A, under the deck and on a pillar top every rule holds (one ring-frame bends 30.1° on a pillar top at the start). Measured figures are printed by `bodySupport.test.ts`.
+
+**Camera (B11)**:
+12. **Version 1 flights keep exactly the M2a camera**, because the M2a stress test (unchanged, B12) requires the camera to stay within 90 m of the head, which the B11 acceleration limit cannot guarantee in boost-speed U-turns at the world edge (it reached 121 m). Version 2 flights use the B11 camera in every mode.
+13. The view aims at most 8° away from the head, so the head stays in view when the camera trails.
+14. **Known gap, B11 (d) vs (f):** in the random stress runs, when the dragon backs up or turns hard within about 5–25 m of the camera, the bearing to the head can change faster than the 180°/s view limit, so the head leaves the narrowest (portrait iPhone) view on about 0.7% of ticks (worst 92°). In the three scripted flights the head stays in view (worst 14°). All other camera limits hold everywhere (speed ≤ 55 m/s; Δv ≤ 1.5 m/s per tick except during push-out; view turn ≤ 180°/s; never inside a solid).
 
 ### 8.5 Out of scope
 - Swimming (M2c), cars and apples (M2d), Golden Gate (M3), sound, server work, Android.

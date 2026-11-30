@@ -11,7 +11,7 @@
 | | |
 |---|---|
 | `main` | `b559483` (Merge PR #7, documentation system) |
-| Current milestone | **M2b Ground and landing:** APPROVED. The plan and criteria B1–B14 (`Spec.md` §8) were approved and implementation was authorized by the owner on 30 Nov. In progress on `m2b/ground-and-landing` |
+| Current milestone | **M2b Ground and landing:** APPROVED. The plan and criteria B1–B14 (`Spec.md` §8) were approved and implementation was authorized by the owner on 30 Nov. Implementation on `m2b/ground-and-landing` delivered for review; open decisions in `Spec.md` §8.6 |
 | Next on the Platform track | P4 Competitions: PROPOSED, no spec yet |
 | Open PRs | #3, #4 (Classic Mode phone fixes). See §7 |
 | CI | "TypeScript, Tests and Build" on every push and on PRs into main |
@@ -32,7 +32,7 @@
 
 ## 3. Current milestone: M2b Ground and landing
 
-**Status: APPROVED (30 Nov).** The owner approved the plan and criteria B1–B14 and authorized implementation ("approve M2b plan and authorize implementation"). Work is on branch `m2b/ground-and-landing` from `b559483`. Not COMPLETED until §3.3 is verified and the owner merges.
+**Status: APPROVED (30 Nov); implementation delivered for review.** The owner approved the plan and criteria B1–B14 and authorized implementation ("approve M2b plan and authorize implementation"). Work is on branch `m2b/ground-and-landing` from `b559483`. Interpretations and known gaps await the owner's decision (`Spec.md` §8.6). Not COMPLETED until §3.3 is verified and the owner merges.
 
 ### 3.1 Pending approvals (owner)
 - [x] Backing up on the ground at up to 2 m/s (approved 30 Nov)
@@ -45,15 +45,16 @@
 
 ### 3.2 Implementation tasks (authorized 30 Nov)
 - [x] Branch `m2b/ground-and-landing` from `main` (`b559483`)
-- [ ] `world3d/ground.ts`: walkable surfaces, integer slope test, ride height
-- [ ] Sandbox v2 shapes (Ramp A, Ramp B, steep bank); keep sandbox v1
-- [ ] Engine modes Air, Ground and Falling; landing, ground movement, slopes, falling, take-off
-- [ ] Log version 2; version 1 logs replay with M2a rules; M2a codes kept as fixtures
-- [ ] Three v2 scripted flights with golden codes
-- [ ] Visual: supported body segments settle (slopes included), unsupported segments drape over edges and narrow pillar tops; vertical landings keep the body's shape
-- [ ] Ground camera and blending; scene art for ramps and bank; HUD mode; i18n
-- [ ] Tests B1–B12, including the per-tick transition rules (B4), body support while moving and support definitions (B5), the seeded, reproducible 10,000-run mixed stress test with per-tick contact accounting and a unit-tested stuck checker (B7), the derived maximum fall time with uphill, flat and downhill edge cases (B8), and the preserved M2a version 1 regression suite
-- [ ] Typecheck, tests, build; patch with SHA-256; PR description
+- [x] `world3d/ground.ts`: walkable surfaces, integer slope test, ride height
+- [x] Sandbox v2 shapes (Ramp A, Ramp B, steep bank); keep sandbox v1
+- [x] Engine modes Air, Ground and Falling; landing, ground movement, slopes, falling, take-off
+- [x] Log version 2; version 1 logs replay with M2a rules; M2a codes kept as fixtures
+- [x] Three v2 scripted flights with golden codes (`32987e9c`, `d7d10ef8`, `0d5b291a`)
+- [x] Visual: supported body segments settle (slopes included), unsupported segments drape over edges and narrow pillar tops (known gap while falling over an edge: `Spec.md` §8.6 item 11)
+- [x] Ground camera and blending; scene art for ramps and bank; HUD mode; i18n (open decisions: `Spec.md` §8.6 items 12–14)
+- [x] Tests B1–B12, including the per-tick transition rules (B4), body support while moving and support definitions (B5), the seeded, reproducible 10,000-run mixed stress test with per-tick contact accounting and a unit-tested stuck checker (B7), the derived maximum fall time with uphill, flat and downhill edge cases (B8), and the preserved M2a version 1 regression suite
+- [x] Typecheck, tests, build; patch with SHA-256; PR description
+- [ ] Owner decisions on `Spec.md` §8.6 items 1–14 (interpretations and known gaps)
 
 ### 3.3 Verification (each must be recorded before M2b is COMPLETED)
 - [ ] CI green on the PR
@@ -83,15 +84,15 @@ Items F1–F7 are M2a review follow-ups: **pending, not completed**, deferred by
 | F11 | Vitest warns about `__dirname` in `vitest.config.mts` | Maintenance | P3 | Open (separate authorization needed) |
 | F12 | `npm run lint` has no ESLint configuration | Maintenance | P3 | Open (separate authorization needed; adding ESLint would change dependencies) |
 
-## 5. Automated test status (main `b559483`; unchanged since `ce2556d`)
+## 5. Automated test status (branch `m2b/ground-and-landing`; main `b559483` had 104)
 
 | Suite | Tests | Status |
 |---|---|---|
 | Classic engine (`src/game/engine.test.ts`) | 16 | ✅ unchanged since P3 |
-| Dragon Lab (`src/game/dragon/*.test.ts`) | 42 | ✅ |
-| World engine (`src/game/world3d/*.test.ts`) | 35 | ✅ (includes the 10,000-flight stress test, about 2–4 min) |
-| Flight session and controls (`src/game/flight/*.test.ts`) | 11 | ✅ |
-| **Total** | **104** | ✅ locally and in CI |
+| Dragon Lab and body (`src/game/dragon/*.test.ts`) | 57 | ✅ (includes B5 body support at 12 m and 20 m) |
+| World engine (`src/game/world3d/*.test.ts`) | 88 | ✅ (includes the M2a 10,000-flight stress test and the M2b 10,000-run v2 stress test, about 1 min each) |
+| Flight session, controls and camera (`src/game/flight/*.test.ts`) | 22 | ✅ (includes B11 camera over 400 seeded stress runs) |
+| **Total** | **183** | ✅ locally; CI pending on the PR |
 
 ## 6. Manual device testing status
 
