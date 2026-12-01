@@ -49,12 +49,13 @@
 - [x] Sandbox v2 shapes (Ramp A, Ramp B, steep bank); keep sandbox v1
 - [x] Engine modes Air, Ground and Falling; landing, ground movement, slopes, falling, take-off
 - [x] Log version 2; version 1 logs replay with M2a rules; M2a codes kept as fixtures
-- [x] Three v2 scripted flights with golden codes (`32987e9c`, `d7d10ef8`, `0d5b291a`)
-- [x] Visual: supported body segments settle (slopes included), unsupported segments drape over edges and narrow pillar tops (known gap while falling over an edge: `Spec.md` §8.6 item 11)
-- [x] Ground camera and blending; scene art for ramps and bank; HUD mode; i18n (open decisions: `Spec.md` §8.6 items 12–14)
+- [x] Three v2 scripted flights with golden codes (`f2ab1a7a`, `dc9c4098`, `82fe3cd7`)
+- [x] Visual: supported body segments settle (slopes included), unsupported segments drape over edges and narrow pillar tops (conflict between B5 (a) and (c) on drops: `Spec.md` §8.6 item 11)
+- [x] Ground camera and blending; scene art for ramps and bank; HUD mode; i18n (as built: `Spec.md` §8.6 items 12–13)
 - [x] Tests B1–B12, including the per-tick transition rules (B4), body support while moving and support definitions (B5), the seeded, reproducible 10,000-run mixed stress test with per-tick contact accounting and a unit-tested stuck checker (B7), the derived maximum fall time with uphill, flat and downhill edge cases (B8), and the preserved M2a version 1 regression suite
 - [x] Typecheck, tests, build; patch with SHA-256; PR description
-- [ ] Owner decisions on `Spec.md` §8.6 items 1–14 (interpretations and known gaps)
+- [x] Corrections after the independent review (B2, B4, B5, B7, B11): exemptions removed, every rule checked on every tick, ring and frame, camera checked against the real view frustum
+- [ ] Owner decisions on `Spec.md` §8.6 items 1–13 (interpretations, decisions needed in items 1 and 11)
 
 ### 3.3 Verification (each must be recorded before M2b is COMPLETED)
 - [ ] CI green on the PR
