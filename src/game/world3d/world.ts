@@ -69,9 +69,10 @@ export const SANDBOX_V2: World = {
   id: "sandbox-v2",
   ramps: [
     // Ramp A: about 20° (15 m over 41 m), from the floor at z = +1 m up to the deck top at z = −40 m.
-    // As wide as the deck, so its sides continue the deck's sides and leave no corner pocket to get
-    // wedged in.
-    { x0: -40_000, x1: 40_000, z0: -40_000, z1: 1_000, h: 15_000, rise: -1 },
+    // From the deck's left side (x = −40 m) to x = +5 m: its left side continues the deck's side, and
+    // it stops 6.3 m short of the poles at x = 12 m and 22 m, so they stand on open floor (a pole on
+    // the slope would make a dead-end pocket for a dragon skimming the slope).
+    { x0: -40_000, x1: 5_000, z0: -40_000, z1: 1_000, h: 15_000, rise: -1 },
     // Ramp B: about 30° (15 m over 26 m), free-standing; its high end is a 15 m drop.
     { x0: 95_000, x1: 107_000, z0: -121_000, z1: -95_000, h: 15_000, rise: -1 },
     // Steep bank: about 55° (10 m over 7 m); too steep to walk.

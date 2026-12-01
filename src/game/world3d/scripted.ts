@@ -183,7 +183,7 @@ export const SCRIPTED_FLIGHTS_V2 = [
 
 /** Final hashes of the version 2 flights (B12), checked in Node and in the browser. */
 export const GOLDEN_V2: Record<string, string> = {
-  "land-and-walk": "32987e9c",
+  "land-and-walk": "f2ab1a7a",
   "ramp-deck-edge-takeoff": "d7d10ef8",
-  "pillar-top-and-steep-bank": "0d5b291a",
+  "pillar-top-and-steep-bank": "d95523db",
 };

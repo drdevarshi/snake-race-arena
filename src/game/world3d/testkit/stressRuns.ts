@@ -67,3 +67,11 @@ export function nextInput(r: () => number): InputFrame {
     boost: r() < 0.1,
   };
 }
+
+/**
+ * Ticks until the next input change: usually 10–99 ticks, but one change in five comes after only
+ * 2–9 ticks, so runs include quick reversals (forwards ↔ backing up) and sharp direction changes.
+ */
+export function nextGap(r: () => number): number {
+  return r() < 0.2 ? 2 + Math.floor(r() * 8) : 10 + Math.floor(r() * 90);
+}

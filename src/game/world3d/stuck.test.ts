@@ -73,9 +73,33 @@ describe("B7 never-stuck judge", () => {
     expect(r.ok).toBe(true);
   });
 
-  it("windows that switch between forwards and backing up are not judged", () => {
-    const r = judgeWindow(window(GROUND, (i) => (i <= 25 ? { dx: 0, dz: 100, speed: 100 } : { dx: 0, dz: -40, speed: -40 })));
-    expect(r.judged).toBe(false);
+  it("reversals are judged too: own speed counts with its sign (no exemption)", () => {
+    // 25 ticks forwards at 100 mm/tick, then 25 ticks backing at 40 mm/tick along the
+    // same line: E = 2,500 − 1,000 = 1,500 mm, required 750 mm; it ends 1,500 mm from the start.
+    const straight = judgeWindow(window(GROUND, (i) => (i <= 25 ? { dx: 0, dz: 100, speed: 100 } : { dx: 0, dz: -40, speed: -40 })));
+    expect(straight).toMatchObject({ judged: true, ok: true, reversal: true, eFree: 1_500 });
+    // The same speeds but pinned while backing (no movement on those ticks, in contact): E_free
+    // 2,500, E_contact −1,000 → required |1,250 − 200| = 1,050 mm; it still ends 2,500 mm away.
+    const pinnedBack = judgeWindow(window(GROUND, (i) => (i <= 25 ? { dx: 0, dz: 100, speed: 100 } : { dx: 0, dz: 0, speed: -40, contact: true })));
+    expect(pinnedBack).toMatchObject({ judged: true, ok: true, reversal: true });
+    // Pinned the whole time while backing up fails, exactly as when pinned going forwards.
+    const pinned = judgeWindow(window(GROUND, () => ({ dx: 0, dz: 0, speed: -40, contact: true })));
+    expect(pinned).toMatchObject({ judged: true, ok: false });
+    // Backing up freely in a straight line covers what it should.
+    const back = judgeWindow(window(GROUND, () => ({ dx: 0, dz: -40, speed: -40 })));
+    expect(back).toMatchObject({ judged: true, ok: true, eFree: -2_000 });
+    // Forwards and then back to about where it started covers less than 1 m on balance: not judged
+    // (as for any window whose own speed adds up to under 1 m).
+    const outAndBack = judgeWindow(window(GROUND, (i) => (i <= 10 ? { dx: 0, dz: 100, speed: 100 } : { dx: 0, dz: -25, speed: -25 })));
+    expect(outAndBack.judged).toBe(false);
+  });
+
+  it("a window that stops making progress after a reversal fails", () => {
+    // Forwards 20 ticks, then backing up but held in place (contact) — net own speed 2,000 − 1,200.
+    const r = judgeWindow(window(GROUND, (i) => (i <= 20 ? { dx: 0, dz: 0, speed: 100, contact: true } : { dx: 0, dz: 0, speed: -40, contact: true })));
+    expect(r.judged).toBe(false); // |E| = 800 mm < 1 m
+    const r2 = judgeWindow(window(GROUND, (i) => (i <= 40 ? { dx: 0, dz: 0, speed: 100, contact: true } : { dx: 0, dz: 0, speed: -40, contact: true })));
+    expect(r2).toMatchObject({ judged: true, ok: false }); // |E| = 3,600 mm, moved 0
   });
 
   it("windows that change mode, or are spent falling, are not judged (falls are covered by B8)", () => {

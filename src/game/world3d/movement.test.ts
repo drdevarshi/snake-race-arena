@@ -6,8 +6,9 @@ import { describe, expect, it } from "vitest";
 import { NEUTRAL, type InputFrame } from "./controls";
 import { HEAD_RADIUS, type FlightState } from "./flight";
 import { surfaceAt } from "./ground";
-import { createWorldFlight, FALL, GROUND, maxFallTicks, MODE, stepWorld } from "./movement";
+import { createWorldFlight, FALL, GROUND, maxFallTicks, MODE, stepWorld, towardSpeed } from "./movement";
 import { rules2Checker } from "./testkit/rules2Checks";
+
 import { SANDBOX_V2 } from "./world";
 
 const W = SANDBOX_V2;
@@ -303,5 +304,100 @@ describe("sandbox v2", () => {
     expect(rampWalkable(RAMP_A)).toBe(true);
     expect(rampWalkable(RAMP_B)).toBe(true);
     expect(rampWalkable(BANK)).toBe(false);
+  });
+});
+
+describe("B4 (g) acceleration (6 mm/tick per tick) and braking (8 mm/tick per tick)", () => {
+  /** Speeds after each tick. */
+  const speeds = (s: FlightState, input: Partial<InputFrame>, n: number) => drive(s, input, n).states.map((t) => t.speed);
+  const steps = (v: number[], from: number) => v.map((x, i) => x - (i === 0 ? from : v[i - 1]));
+
+  it("walking: speeds up by exactly 6 per tick to 8 m/s", () => {
+    const v = speeds(standing(-100_000, 150_000, SOUTH, 100), { throttle: 8 }, 12);
+    expect(steps(v, 100)).toEqual([6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 0, 0]);
+  });
+
+  it("boost: speeds up by 6 per tick to 14 m/s, then brakes by 8 per tick back to 8 m/s", () => {
+    const s = standing(170_000, 150_000, NORTH, 160);
+    const up = speeds(s, { boost: true }, 25);
+    expect(steps(up, 160).every((d) => d === 6 || d === 0)).toBe(true);
+    expect(up.at(-1)).toBe(280);
+    const down = speeds(s, {}, 16);
+    expect(steps(down, 280)).toEqual([-8, -8, -8, -8, -8, -8, -8, -8, -8, -8, -8, -8, -8, -8, -8, 0]);
+  });
+
+  it("backing up from standing speeds up (backwards) by 6 per tick, not the braking rate", () => {
+    const v = speeds(standing(-100_000, 150_000, SOUTH, 0), { throttle: -8 }, 8);
+    expect(v).toEqual([-6, -12, -18, -24, -30, -36, -40, -40]);
+  });
+
+  it("from walking forwards to backing up: brakes by 8 to a stop, then speeds up backwards by 6", () => {
+    const v = speeds(standing(-100_000, 150_000, SOUTH, 40), { throttle: -8 }, 12);
+    expect(v).toEqual([32, 24, 16, 8, 0, -6, -12, -18, -24, -30, -36, -40]);
+    expect(towardSpeed(4, -40, 6, 8)).toBe(0); // crossing zero: the braking part ends at 0 this tick
+  });
+
+  it("landing fast with Down held: forward speed eases by 8 per tick to 5 m/s", () => {
+    const R = HEAD_RADIUS[12];
+    const s = flying(170_000, R + 3_000, 150_000, NORTH, 600, -100);
+    drive(s, { down: true }, 200, 12, (t) => t.mode === MODE.ground);
+    const start = s.speed;
+    const v = speeds(s, {}, 80);
+    const d = steps(v, start);
+    // −8 every tick until the last step, which stops exactly at 5 m/s, then 0.
+    const moving = d.filter((x) => x !== 0);
+    expect(moving.slice(0, -1).every((x) => x === -8)).toBe(true);
+    expect(moving.at(-1)).toBeGreaterThanOrEqual(-8);
+    expect(moving.at(-1)).toBeLessThan(0);
+    expect(v.at(-1)).toBe(GROUND.walk);
+  });
+
+  it("falling keeps forward speed", () => {
+    const s = standing(0, -55_000, NORTH, GROUND.walk);
+    drive(s, { throttle: 8 }, 500, 12, (t) => t.mode === MODE.falling);
+    const v0 = s.speed;
+    const { states } = drive(s, {}, 30);
+    expect(states.filter((t) => t.mode === MODE.falling).every((t) => t.speed === v0)).toBe(true);
+  });
+
+  it("in the air the M2a rates apply unchanged (B2): +6 toward a faster speed, −8 toward a slower one", () => {
+    const s = flying(0, 80_000, 150_000, NORTH, 500);
+    const up = speeds(s, { throttle: 8 }, 20);
+    expect(steps(up, 500).every((d) => d === 6)).toBe(true);
+    const down = speeds(s, { throttle: 1 }, 3); // 620 → toward 537
+    expect(steps(down, up.at(-1)!)).toEqual([-8, -8, -8]);
+  });
+});
+
+describe("the per-tick checker catches every B4 violation (it is itself tested)", () => {
+  const W2 = SANDBOX_V2;
+  const R = HEAD_RADIUS[12];
+  const check = (prev: FlightState, s: FlightState, input: Partial<InputFrame> = {}) => rules2Checker(W2, R).step(prev, s, { ...NEUTRAL, ...input }, prev.contacts).join(" | ");
+
+  it("a ground tick rising faster than 40°", () => {
+    const p = standing(170_000, 150_000, NORTH, 100);
+    const s = { ...p, z: p.z - 100, y: p.y + 90, vy: 90 };
+    expect(check(p, s)).toContain("B4 c");
+  });
+  it("a fall whose vertical speed does not follow gravity, or whose height change exceeds it", () => {
+    const p = { ...standing(170_000, 150_000, NORTH, 0), mode: MODE.falling, y: 20_000, vy: -100 } as FlightState;
+    expect(check(p, { ...p, y: p.y - 104, vy: -110 })).toContain("B4 d");
+    expect(check(p, { ...p, y: p.y - 150, vy: -104 })).toContain("B4 a");
+  });
+  it("a landing that does not stop exactly at resting height", () => {
+    const p = { ...standing(170_000, 150_000, NORTH, 0), mode: MODE.falling, y: R + 50, vy: -60 } as FlightState;
+    expect(check(p, { ...p, y: R + 10, vy: 0, mode: MODE.ground })).toContain("B4 e");
+  });
+  it("forward speed changing too fast", () => {
+    const p = standing(170_000, 150_000, NORTH, 100);
+    expect(check(p, { ...p, speed: 109 })).toContain("B4 g");
+    expect(check(p, { ...p, speed: 107 })).toContain("B4 g: ground speed rose");
+  });
+  it("an air tick that differs from the M2a engine away from the ramps (B2)", () => {
+    const p = flying(170_000, 80_000, 150_000, NORTH, 500);
+    const s = { ...p };
+    stepWorld(s, NEUTRAL, { world: W2, size: 12, rules: 2 });
+    expect(check(p, s)).toBe("");
+    expect(check(p, { ...s, x: s.x + 1 })).toContain("B2");
   });
 });

@@ -10,7 +10,7 @@ import { HEAD_RADIUS, type FlightState } from "../world3d/flight";
 import { surfaceAt } from "../world3d/ground";
 import { createWorldFlight, MODE, stepWorld } from "../world3d/movement";
 import { SCRIPTED_FLIGHTS_V2 } from "../world3d/scripted";
-import { nextInput, setupRun } from "../world3d/testkit/stressRuns";
+import { nextGap, nextInput, setupRun } from "../world3d/testkit/stressRuns";
 import { groundHeight, SANDBOX_V2 } from "../world3d/world";
 import { BLEND_TIME, CAMERA_CLEARANCE, createRig, desired, FRAMING, MAX_ACCEL, MAX_SPEED, MAX_TURN, stepRig, type RigState } from "./cameraRig";
 
@@ -196,7 +196,7 @@ describe("B11 camera", () => {
       for (let t = 0; t < 1500; t++) {
         if (t === nextChange) {
           input = nextInput(r);
-          nextChange = t + 10 + Math.floor(r() * 90);
+          nextChange = t + nextGap(r);
         }
         stepWorld(s, input, { world: W, size, rules: 2 });
         check(s);

@@ -6,8 +6,7 @@
  */
 import { atan2Q, idiv, isqrt, signedAngle, wrapAngle } from "./fixed";
 import type { FlightState } from "./flight";
-import { rampWalkable } from "./ground";
-import { groundHeight, rampHeight, type Box, type Pillar, type Ramp, type World } from "./world";
+import { groundHeight, type Box, type Pillar, type World } from "./world";
 
 /**
  * How fast the heading turns toward the wall's surface when pushing into it (angle units per tick
@@ -16,7 +15,7 @@ import { groundHeight, rampHeight, type Box, type Pillar, type Ramp, type World 
  */
 export const DEFLECT = 400;
 /** How fast the heading turns back toward the centre beyond the soft edge (≈ 110°/s, faster than any player turn). */
-const EDGE_STEER = 400;
+export const EDGE_STEER = 400;
 
 /**
  * Turns the heading toward the wall's tangent if it points into the wall. `outYaw` is the heading
@@ -30,35 +29,6 @@ export function deflect(s: FlightState, outYaw: number): void {
     const room = Math.abs(diff) - 16_384;
     s.yaw = wrapAngle(s.yaw - dir * Math.min(DEFLECT, room));
   }
-}
-
-/**
- * Rules 2: the deck as a solid box against a round head. Beside a face the head is pushed straight out
- * of it (as in box()); past an edge or corner it is pushed out from the nearest point, so a head
- * stepping up near the corner is not shoved sideways by the square corner of the expanded box.
- */
-function roundBox(s: FlightState, b: Box, radius: number): boolean {
-  const cx = Math.max(b.x0, Math.min(b.x1, s.x));
-  const cy = Math.max(b.y0, Math.min(b.y1, s.y));
-  const cz = Math.max(b.z0, Math.min(b.z1, s.z));
-  const dx = s.x - cx;
-  const dy = s.y - cy;
-  const dz = s.z - cz;
-  const outside = (dx !== 0 ? 1 : 0) + (dy !== 0 ? 1 : 0) + (dz !== 0 ? 1 : 0);
-  // Inside the box, or beside a single face: the face push-out is exact.
-  if (outside <= 1) return box(s, b, radius);
-  const d2 = dx * dx + dy * dy + dz * dz;
-  if (d2 >= radius * radius) return false;
-  const d = isqrt(d2);
-  // Push out along the line from the nearest point, rounding away from it so the head ends clear.
-  const out = (v: number) => (v === 0 ? 0 : v > 0 ? Math.trunc((v * radius + d - 1) / d) : -Math.trunc((-v * radius + d - 1) / d));
-  s.x = cx + out(dx);
-  s.y = cy + out(dy);
-  s.z = cz + out(dz);
-  if (dy > 0 && s.vy < 0) s.vy = 0;
-  if (dy < 0 && s.vy > 0) s.vy = 0;
-  if (dx !== 0 || dz !== 0) deflect(s, atan2Q(dx, dz));
-  return true;
 }
 
 function pillar(s: FlightState, p: Pillar, radius: number): boolean {
@@ -132,68 +102,13 @@ function box(s: FlightState, b: Box, radius: number): boolean {
   return true;
 }
 
-/**
- * A ramp or bank as a solid wedge (sandbox v2). The head is pushed out the shortest way: up onto
- * the sloping top, or out through a side or the high end.
- */
-function ramp(s: FlightState, r: Ramp, radius: number, steepWalls: boolean): boolean {
-  const x0 = r.x0 - radius;
-  const x1 = r.x1 + radius;
-  const z0 = r.z0 - radius;
-  const z1 = r.z1 + radius;
-  if (s.x <= x0 || s.x >= x1 || s.z <= z0 || s.z >= z1) return false;
-  const top = rampHeight(r, s.z) + radius;
-  if (s.y >= top) return false;
-  // Walking on the ground, a too-steep face is a wall: never pushed up onto it.
-  const pen = [s.x - x0, x1 - s.x, s.z - z0, z1 - s.z, steepWalls && !rampWalkable(r) ? Number.MAX_SAFE_INTEGER : top - s.y];
-  let k = 0;
-  for (let i = 1; i < 5; i++) if (pen[i] < pen[k]) k = i;
-  switch (k) {
-    case 0:
-      s.x = x0;
-      deflect(s, 49_152);
-      break;
-    case 1:
-      s.x = x1;
-      deflect(s, 16_384);
-      break;
-    case 2:
-      s.z = z0;
-      deflect(s, 32_768);
-      break;
-    case 3:
-      s.z = z1;
-      deflect(s, 0);
-      break;
-    default:
-      s.y = top; // onto the sloping top
-      if (s.vy < 0) s.vy = 0;
-  }
-  return true;
-}
-
 /** Resolves all contacts for this tick. Returns true when the dragon touched anything solid. */
-export function resolveCollisions(
-  s: FlightState,
-  w: World,
-  radius: number,
-  steepWalls = false,
-  rounded = false,
-  hits?: { n: number },
-): boolean {
+export function resolveCollisions(s: FlightState, w: World, radius: number): boolean {
   let touched = false;
-  // Counts the separate surfaces touched (rules 2 use it to recognise a concave corner).
-  const hit = (t: boolean) => {
-    if (t) {
-      touched = true;
-      if (hits) hits.n++;
-    }
-  };
 
-  for (const p of w.pillars) hit(pillar(s, p, radius));
-  for (const p of w.poles) hit(pillar(s, p, radius));
-  hit(rounded ? roundBox(s, w.deck, radius) : box(s, w.deck, radius));
-  for (const r of w.ramps) hit(ramp(s, r, radius, steepWalls));
+  for (const p of w.pillars) touched = pillar(s, p, radius) || touched;
+  for (const p of w.poles) touched = pillar(s, p, radius) || touched;
+  touched = box(s, w.deck, radius) || touched;
 
   // Ground (floor and hill) last, so nothing above can push the head into it.
   const ground = groundHeight(w, s.x, s.z) + radius;

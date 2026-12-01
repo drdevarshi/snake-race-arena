@@ -12,7 +12,7 @@ import { encodeInput, NEUTRAL, type InputFrame } from "./controls";
 import type { FlightState } from "./flight";
 import { maxFallTicks, stepWorld } from "./movement";
 import { rules2Checker } from "./testkit/rules2Checks";
-import { BASE_SEED, nextInput, setupRun } from "./testkit/stressRuns";
+import { BASE_SEED, nextGap, nextInput, setupRun } from "./testkit/stressRuns";
 export { BASE_SEED };
 import { SANDBOX_V2 } from "./world";
 
@@ -33,7 +33,7 @@ export function runOne(i: number) {
   let input: InputFrame = NEUTRAL;
   let nextChange = 0;
   const fail = (what: string, t: number) => {
-    if (failures.length < 3) failures.push({ what, tick: t, s: { ...s }, input });
+    if (failures.length < 3 || process.env.STRESS_ALL) failures.push({ what, tick: t, s: { ...s }, input });
   };
   const checker = rules2Checker(W, R);
 
@@ -41,7 +41,7 @@ export function runOne(i: number) {
     if (t === nextChange) {
       input = nextInput(r);
       changes.push([t, encodeInput(input)]);
-      nextChange = t + 10 + Math.floor(r() * 90);
+      nextChange = t + nextGap(r);
     }
     const prev = { ...s };
     const contactsBefore = s.contacts;
@@ -50,7 +50,7 @@ export function runOne(i: number) {
     const broken = checker.step(prev, s, input, contactsBefore);
     for (const what of broken) fail(what, t);
   }
-  return { failures, size, log: { version: 2 as const, world: "sandbox-v2" as const, size, ticks: TICKS, changes }, judged: checker.judged() };
+  return { failures, size, log: { version: 2 as const, world: "sandbox-v2" as const, size, ticks: TICKS, changes }, judged: checker.judged(), reversals: checker.reversalWindows(), m2aPush: checker.m2aPushTicks(), airTicks: checker.airTicks(), edgeReverse: checker.edgeReverseTicks(), identical: checker.identicalTicks() };
 }
 
 function report(i: number, res: ReturnType<typeof runOne>): string {
@@ -72,16 +72,28 @@ describe("M2b stress (B4, B7, B8)", () => {
       const runs = ONLY !== null ? [ONLY] : Array.from({ length: RUNS }, (_, i) => i);
       const failed: string[] = [];
       let judged = 0;
+      let m2aPush = 0;
+      let airTicks = 0;
+      let edgeReverse = 0;
+      let identical = 0;
+      let reversals = 0;
       for (const i of runs) {
         const res = runOne(i);
         judged += res.judged;
+        m2aPush += res.m2aPush;
+        airTicks += res.airTicks;
+        edgeReverse += res.edgeReverse;
+        identical += res.identical;
+        reversals += res.reversals;
         if (res.failures.length) {
+          if (process.env.STRESS_KINDS) for (const f of res.failures) console.log(`KIND ${f.what.replace(/-?[0-9]+/g, "#")} | mode ${f.s.mode}`);
           if (process.env.STRESS_SUMMARY) console.log(`SUM run ${i} size ${res.size} ${res.failures[0].what.replace(/[0-9]+/g, "#")} mode ${res.failures[0].s.mode} at (${Math.round(res.failures[0].s.x / 1000)}, ${Math.round(res.failures[0].s.y / 1000)}, ${Math.round(res.failures[0].s.z / 1000)})`);
           if (failed.length < 5) failed.push(report(i, res));
         }
       }
       if (failed.length) console.log(failed.join("\n\n"));
-      console.log(`stress: ${judged.toLocaleString("en")} one-second windows judged for "never stuck"`);
+      console.log(`stress: ${judged.toLocaleString("en")} one-second windows judged for "never stuck", ${reversals.toLocaleString("en")} of them with a reversal (forwards ↔ backing up)`);
+      console.log(`stress: ${airTicks.toLocaleString("en")} Air ticks; ${identical.toLocaleString("en")} identical to the M2a engine (the rest touched a ramp, landed or used the listed exception); on ${m2aPush.toLocaleString("en")} of the identical ones M2a's own collision moved the head vertically (B2 vs B4 a, Spec §8.6); ${edgeReverse.toLocaleString("en")} ticks used the listed exception (backing into a wall turns the direction of travel along it)`);
       expect(failed).toEqual([]);
     },
     900_000,
