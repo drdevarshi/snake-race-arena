@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 import { encodeInput, NEUTRAL, type InputFrame } from "./controls";
 import type { FlightState } from "./flight";
 import { maxFallTicks, stepWorld } from "./movement";
-import { rules2Checker } from "./testkit/rules2Checks";
+import { AIR_CLASSES, rules2Checker, type AirClass } from "./testkit/rules2Checks";
 import { BASE_SEED, nextGap, nextInput, setupRun } from "./testkit/stressRuns";
 export { BASE_SEED };
 import { SANDBOX_V2 } from "./world";
@@ -36,6 +36,8 @@ export function runOne(i: number) {
     if (failures.length < 3 || process.env.STRESS_ALL) failures.push({ what, tick: t, s: { ...s }, input });
   };
   const checker = rules2Checker(W, R);
+  /** The first tick of each Air class in this run (evidence that can be replayed alone). */
+  const firstOf: Partial<Record<AirClass, number>> = {};
 
   for (let t = 0; t < TICKS; t++) {
     if (t === nextChange) {
@@ -49,8 +51,10 @@ export function runOne(i: number) {
     if (process.env.TRACE_RUN && Number(process.env.TRACE_RUN) === i && t >= Number(process.env.TRACE_FROM ?? 0) && t < Number(process.env.TRACE_FROM ?? 0) + Number(process.env.TRACE_N ?? 40)) console.log(`tr t${t} m${s.mode} (${s.x}, ${s.y}, ${s.z}) spd ${s.speed} vy ${s.vy} yaw ${s.yaw} c${s.contacts} in ${JSON.stringify(input)}`);
     const broken = checker.step(prev, s, input, contactsBefore);
     for (const what of broken) fail(what, t);
+    const cls = checker.lastAirClass();
+    if (cls !== null && firstOf[cls] === undefined) firstOf[cls] = t;
   }
-  return { failures, size, log: { version: 2 as const, world: "sandbox-v2" as const, size, ticks: TICKS, changes }, judged: checker.judged(), reversals: checker.reversalWindows(), m2aPush: checker.m2aPushTicks(), airTicks: checker.airTicks(), edgeReverse: checker.edgeReverseTicks(), identical: checker.identicalTicks(), pushOut: checker.maxPushOut() };
+  return { failures, size, log: { version: 2 as const, world: "sandbox-v2" as const, size, ticks: TICKS, changes }, judged: checker.judged(), reversals: checker.reversalWindows(), m2aPush: checker.m2aPushTicks(), airTicks: checker.airTicks(), edgeReverse: checker.edgeReverseTicks(), identical: checker.identicalTicks(), pushOut: checker.maxPushOut(), classes: checker.airClasses(), takeOff: checker.takeOffTicks(), takeOffVertical: checker.takeOffVertical(), causes: checker.exceptionCauses(), exceptionDy: checker.maxExceptionDy(), firstOf };
 }
 
 function report(i: number, res: ReturnType<typeof runOne>): string {
@@ -78,6 +82,12 @@ describe("M2b stress (B4, B7, B8)", () => {
       let identical = 0;
       let reversals = 0;
       let pushOut = 0;
+      let takeOff = 0;
+      let takeOffVertical = 0;
+      const causes: Record<string, number> = {};
+      let exceptionDy = 0;
+      const classes = Object.fromEntries(AIR_CLASSES.map((c) => [c, 0])) as Record<AirClass, number>;
+      const example: Partial<Record<AirClass, string>> = {};
       for (const i of runs) {
         const res = runOne(i);
         judged += res.judged;
@@ -87,6 +97,14 @@ describe("M2b stress (B4, B7, B8)", () => {
         identical += res.identical;
         reversals += res.reversals;
         pushOut = Math.max(pushOut, res.pushOut);
+        takeOff += res.takeOff;
+        takeOffVertical += res.takeOffVertical;
+        for (const [k, v] of Object.entries(res.causes)) causes[k] = (causes[k] ?? 0) + v;
+        exceptionDy = Math.max(exceptionDy, res.exceptionDy);
+        for (const c of AIR_CLASSES) {
+          classes[c] += res.classes[c];
+          if (example[c] === undefined && res.firstOf[c] !== undefined) example[c] = `run ${i} (seed ${BASE_SEED + i}, ${res.size} m) tick ${res.firstOf[c]}`;
+        }
         if (res.failures.length) {
           if (process.env.STRESS_KINDS) for (const f of res.failures) console.log(`KIND ${f.what.replace(/-?[0-9]+/g, "#")} | mode ${f.s.mode}`);
           if (process.env.STRESS_SUMMARY) console.log(`SUM run ${i} size ${res.size} ${res.failures[0].what.replace(/[0-9]+/g, "#")} mode ${res.failures[0].s.mode} at (${Math.round(res.failures[0].s.x / 1000)}, ${Math.round(res.failures[0].s.y / 1000)}, ${Math.round(res.failures[0].s.z / 1000)})`);
@@ -95,7 +113,14 @@ describe("M2b stress (B4, B7, B8)", () => {
       }
       if (failed.length) console.log(failed.join("\n\n"));
       console.log(`stress: ${judged.toLocaleString("en")} one-second windows judged for "never stuck", ${reversals.toLocaleString("en")} of them with a reversal (forwards ↔ backing up)`);
-      console.log(`stress: ${airTicks.toLocaleString("en")} Air ticks; ${identical.toLocaleString("en")} identical to the M2a engine (the rest touched a ramp, landed or used the listed exception); on ${m2aPush.toLocaleString("en")} of the identical ones M2a's own collision moved the head vertically (B2 vs B4 a, Spec §8.6); ${edgeReverse.toLocaleString("en")} ticks used the listed exception (backing into a wall turns the direction of travel along it)`);
+      // Every Air tick in exactly one class; the classes add up to all Air ticks.
+      const total = AIR_CLASSES.reduce((a, c) => a + classes[c], 0);
+      console.log(`stress: ${airTicks.toLocaleString("en")} Air ticks (${takeOff.toLocaleString("en")} of them take-off ticks), in mutually exclusive classes:`);
+      for (const c of AIR_CLASSES) console.log(`stress:   ${c.padEnd(18)} ${classes[c].toLocaleString("en").padStart(10)}   first: ${example[c] ?? "none"}`);
+      console.log(`stress:   ${"total".padEnd(18)} ${total.toLocaleString("en").padStart(10)}`);
+      console.log(`stress: approved B4 (a) exception (M2a's own collision moved the head vertically): ${m2aPush.toLocaleString("en")} ticks (m2aVertical + reversingVertical), largest move beyond the vertical speed ${exceptionDy} mm, ${takeOffVertical.toLocaleString("en")} of them take-off ticks (M2a's floor lifting the head over rising ground); listed reversing exception: ${edgeReverse.toLocaleString("en")} ticks (reversing + reversingVertical); identical to M2a: ${identical.toLocaleString("en")} (m2a + m2aVertical)`);
+      console.log(`stress: approved exception by M2a surface: ${Object.entries(causes).map(([k, v]) => `${k} ${v.toLocaleString("en")}`).join(", ")}`);
+      expect(total).toBe(airTicks);
       console.log(`stress: largest horizontal push-out beyond a tick's own travel ${Math.round(pushOut)} mm (limit: the head's diameter)`);
       expect(failed).toEqual([]);
     },

@@ -7,8 +7,12 @@
  *
  * - **B2 (Air unchanged from M2a).** An Air tick is replayed with the unchanged M2a engine
  *   (`stepFlight`) on the same world without the ramps. Unless a ramp was within reach or the tick
- *   landed, the result must be identical in every field. Ticks where M2a's own collisions move the
- *   head vertically are counted (`m2aPushTicks`) for the report.
+ *   landed, the result must be identical in every field. Every Air tick falls in exactly one class
+ *   (`AirClass`, counted in `airClasses`); the classes add up to all Air ticks.
+ * - **Approved exception to B4 (a)** (owner, 30 Nov; Spec §8.6 C1): on a tick resolved by the
+ *   unchanged M2a Air collisions (no ramp, no landing), a vertical move by those collisions is kept.
+ *   It must come from them: the twin's collision must have registered a contact. It never applies to
+ *   ramps, Ground, Falling or landing, where B4 (a) is checked in full.
  * - **B4 (a)** height changes only through vertical speed; a surface may only cancel movement made
  *   into it this tick. **(b)** Air vertical speed follows the M2a climb rules. **(c)** Ground rise or
  *   drop at most the distance moved × tan 40°. **(d)** Falling and small drops: vertical speed
@@ -27,6 +31,22 @@ import { groundHeight, type World } from "../world";
 
 export type WindowResult = ReturnType<typeof judgeWindow>;
 
+/**
+ * The mutually exclusive classes of an Air tick (a tick whose rules are Air: the dragon was in the air
+ * or took off), in the order they are decided:
+ * - `landing`: the tick ended on the ground or falling; B4 in full.
+ * - `ramp`: a ramp or the bank was within reach; resolved by the rules 2 contacts; B4 in full.
+ * - `m2a`: identical to the M2a engine; B4 (a) holds.
+ * - `m2aVertical`: identical to the M2a engine; M2a's own collision moved the head vertically beyond
+ *   B4 (a) (the approved exception).
+ * - `reversing`: the listed exception (backing into a wall turns the direction of travel along it);
+ *   positions identical to M2a; B4 (a) holds.
+ * - `reversingVertical`: as `reversing`, and M2a's own collision moved the head vertically (both
+ *   exceptions on one tick).
+ */
+export const AIR_CLASSES = ["landing", "ramp", "m2a", "m2aVertical", "reversing", "reversingVertical"] as const;
+export type AirClass = (typeof AIR_CLASSES)[number];
+
 const TAN40 = Math.tan((40 * Math.PI) / 180);
 
 export function rules2Checker(W: World, R: number) {
@@ -42,6 +62,13 @@ export function rules2Checker(W: World, R: number) {
   let airTicks = 0;
   let edgeReverseTicks = 0;
   let identicalTicks = 0;
+  const airClasses: Record<AirClass, number> = { landing: 0, ramp: 0, m2a: 0, m2aVertical: 0, reversing: 0, reversingVertical: 0 };
+  let takeOffTicks = 0;
+  let takeOffVertical = 0;
+  const exceptionCauses: Record<string, number> = {};
+  let lastAirClass: AirClass | null = null;
+  /** The largest vertical move beyond B4 (a) on an exception tick (mm). */
+  let maxExceptionDy = 0;
   let maxPushOut = 0;
 
   /** Resting height under the head at (x, z), no higher than yMax. */
@@ -115,6 +142,7 @@ export function rules2Checker(W: World, R: number) {
     const speedingUp = Math.abs(s.speed) > Math.abs(prev.speed) && (prev.speed === 0 || Math.sign(s.speed) === Math.sign(prev.speed));
     const airM2a = rule === MODE.air; // Air speed rules are M2a's (B2), checked against the twin below
 
+    lastAirClass = null;
     if (rule === MODE.air) {
       airTicks++;
       // B2: the same tick with the unchanged M2a engine, on the world without the ramps.
@@ -142,13 +170,39 @@ export function rules2Checker(W: World, R: number) {
       // and everything else must be identical.
       const sameButHeading = (["x", "y", "z", "pitch", "bank", "speed", "vy"] as const).every((k) => twin[k] === s[k]) && twin.contacts === s.contacts;
       const reversingContact = s.speed < 0 && (s.contacts !== prev.contacts || Math.abs(s.x) > W.edge || Math.abs(s.z) > W.edge);
-      if (!landed && !rampInvolved && !same && reversingContact && sameButHeading) edgeReverseTicks++;
-      if (!landed && !rampInvolved) {
-        if (!same && !(reversingContact && sameButHeading)) fail("B2: air tick differs from the M2a engine");
-        if (same) identicalTicks++;
-        if (same && !onlyCancels(vyU)) m2aPushTicks++; // M2a's own collision moved the head vertically
-      } else {
-        // A ramp or a landing is involved: B4 applies in full.
+      if (tookOff) takeOffTicks++;
+      // Classify (mutually exclusive; see AIR_CLASSES).
+      let cls: AirClass;
+      if (landed) cls = "landing";
+      else if (rampInvolved) cls = "ramp";
+      else if (same) cls = onlyCancels(vyU) ? "m2a" : "m2aVertical";
+      else if (reversingContact && sameButHeading) cls = onlyCancels(vyU) ? "reversing" : "reversingVertical";
+      else {
+        fail("B2: air tick differs from the M2a engine");
+        cls = onlyCancels(vyU) ? "m2a" : "m2aVertical"; // counted somewhere so the classes still add up
+      }
+      airClasses[cls]++;
+      lastAirClass = cls;
+      if (cls === "reversing" || cls === "reversingVertical") edgeReverseTicks++;
+      if (cls === "m2a" || cls === "m2aVertical") identicalTicks++;
+      if (cls === "m2aVertical" || cls === "reversingVertical") {
+        m2aPushTicks++;
+        // Which M2a surface made the move (for the report).
+        const b = W.deck;
+        const overDeck = s.x > b.x0 - R && s.x < b.x1 + R && s.z > b.z0 - R && s.z < b.z1 + R;
+        const onPillar = [...W.pillars, ...W.poles].some((p) => (s.x - p.x) ** 2 + (s.z - p.z) ** 2 < (p.r + R) ** 2 && s.y >= p.h);
+        const cause = s.y === groundHeight(W, s.x, s.z) + R ? "floor or hill" : overDeck && s.y >= b.y1 ? "deck top" : overDeck && s.y <= b.y0 ? "deck underside" : onPillar ? "pillar or pole top" : "other";
+        exceptionCauses[cause] = (exceptionCauses[cause] ?? 0) + 1;
+        // On a take-off tick the move and collisions are M2a's too (B4 f is checked separately: the
+        // vertical speed starts from the ground's); counted apart for the report.
+        if (tookOff) takeOffVertical++;
+        // The approved exception covers only a vertical move made by M2a's own collision resolution.
+        if (twin.contacts === prev.contacts) fail("B4 a: vertical move beyond vertical speed without an M2a collision");
+        const beyond = vyU < 0 ? (dy < vyU ? vyU - dy : dy) : vyU > 0 ? (dy > vyU ? dy - vyU : -dy) : Math.abs(dy);
+        if (beyond > maxExceptionDy) maxExceptionDy = beyond;
+      }
+      if (cls === "landing" || cls === "ramp") {
+        // A ramp or a landing is involved: B4 applies in full (no exception).
         if (!onlyCancels(vyU)) fail(`B4 a: air height change ${dy} beyond vertical speed ${vyU}`);
         if (!landed && s.vy !== vyU && !(s.vy === 0 && onlyCancels(vyU))) fail("B4 b: air vertical speed not the M2a climb rule");
       }
@@ -212,5 +266,5 @@ export function rules2Checker(W: World, R: number) {
     }
     return out;
   }
-  return { step, judged: () => judged, fallLimit: FALL_LIMIT, m2aPushTicks: () => m2aPushTicks, airTicks: () => airTicks, edgeReverseTicks: () => edgeReverseTicks, identicalTicks: () => identicalTicks, maxPushOut: () => maxPushOut, reversalWindows: () => reversalWindows };
+  return { step, judged: () => judged, fallLimit: FALL_LIMIT, m2aPushTicks: () => m2aPushTicks, airTicks: () => airTicks, edgeReverseTicks: () => edgeReverseTicks, identicalTicks: () => identicalTicks, maxPushOut: () => maxPushOut, airClasses: () => ({ ...airClasses }), takeOffTicks: () => takeOffTicks, takeOffVertical: () => takeOffVertical, exceptionCauses: () => ({ ...exceptionCauses }), lastAirClass: () => lastAirClass, maxExceptionDy: () => maxExceptionDy, reversalWindows: () => reversalWindows };
 }
