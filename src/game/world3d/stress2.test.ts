@@ -32,12 +32,16 @@ export function runOne(i: number) {
   const changes: [number, number][] = [];
   let input: InputFrame = NEUTRAL;
   let nextChange = 0;
+  let otherCount = 0; // failures of rules other than B7 "never stuck" (all counted, not only the first 3)
   const fail = (what: string, t: number) => {
+    if (!what.startsWith("stuck:")) otherCount++;
     if (failures.length < 3 || process.env.STRESS_ALL) failures.push({ what, tick: t, s: { ...s }, input });
   };
   const checker = rules2Checker(W, R);
   /** The first tick of each Air class in this run (evidence that can be replayed alone). */
   const firstOf: Partial<Record<AirClass, number>> = {};
+  /** The first failing B7 window of each kind in this run. */
+  const firstStuck: Record<string, number> = {};
 
   for (let t = 0; t < TICKS; t++) {
     if (t === nextChange) {
@@ -51,18 +55,21 @@ export function runOne(i: number) {
     if (process.env.TRACE_RUN && Number(process.env.TRACE_RUN) === i && t >= Number(process.env.TRACE_FROM ?? 0) && t < Number(process.env.TRACE_FROM ?? 0) + Number(process.env.TRACE_N ?? 40)) console.log(`tr t${t} m${s.mode} (${s.x}, ${s.y}, ${s.z}) spd ${s.speed} vy ${s.vy} yaw ${s.yaw} c${s.contacts} in ${JSON.stringify(input)}`);
     const broken = checker.step(prev, s, input, contactsBefore);
     for (const what of broken) fail(what, t);
+    const st = checker.lastStuck();
+    if (st !== null && firstStuck[st] === undefined) firstStuck[st] = t;
     const cls = checker.lastAirClass();
     if (cls !== null && firstOf[cls] === undefined) firstOf[cls] = t;
   }
-  return { failures, size, log: { version: 2 as const, world: "sandbox-v2" as const, size, ticks: TICKS, changes }, judged: checker.judged(), reversals: checker.reversalWindows(), m2aPush: checker.m2aPushTicks(), airTicks: checker.airTicks(), edgeReverse: checker.edgeReverseTicks(), identical: checker.identicalTicks(), pushOut: checker.maxPushOut(), classes: checker.airClasses(), takeOff: checker.takeOffTicks(), takeOffVertical: checker.takeOffVertical(), causes: checker.exceptionCauses(), exceptionDy: checker.maxExceptionDy(), firstOf };
+  return { failures, size, log: { version: 2 as const, world: "sandbox-v2" as const, size, ticks: TICKS, changes }, judged: checker.judged(), reversals: checker.reversalWindows(), m2aPush: checker.m2aPushTicks(), airTicks: checker.airTicks(), edgeReverse: checker.edgeReverseTicks(), identical: checker.identicalTicks(), pushOut: checker.maxPushOut(), classes: checker.airClasses(), takeOff: checker.takeOffTicks(), takeOffVertical: checker.takeOffVertical(), causes: checker.exceptionCauses(), exceptionDy: checker.maxExceptionDy(), firstOf, stuck: checker.stuckWindows(), firstStuck, otherCount };
 }
 
 function report(i: number, res: ReturnType<typeof runOne>): string {
-  const f = res.failures[0];
-  const s = f.s;
+  // Every failure recorded for the run (the first 3, or all with STRESS_ALL), each with its state.
   return [
-    `FAILED run ${i} (seed ${BASE_SEED + i}, size ${res.size} m) at tick ${f.tick}: ${f.what}`,
-    `  mode ${s.mode}, position (${s.x}, ${s.y}, ${s.z}) mm, speed ${s.speed}, vy ${s.vy}, yaw ${s.yaw}, input ${JSON.stringify(f.input)}`,
+    ...res.failures.flatMap((f) => [
+      `FAILED run ${i} (seed ${BASE_SEED + i}, size ${res.size} m) at tick ${f.tick}: ${f.what}`,
+      `  mode ${f.s.mode}, position (${f.s.x}, ${f.s.y}, ${f.s.z}) mm, speed ${f.s.speed}, vy ${f.s.vy}, yaw ${f.s.yaw}, input ${JSON.stringify(f.input)}`,
+    ]),
     `  reproduce: STRESS_RUN=${i} npx vitest run src/game/world3d/stress2.test.ts`,
     `  input log: ${JSON.stringify(res.log)}`,
   ].join("\n");
@@ -88,6 +95,12 @@ describe("M2b stress (B4, B7, B8)", () => {
       let exceptionDy = 0;
       const classes = Object.fromEntries(AIR_CLASSES.map((c) => [c, 0])) as Record<AirClass, number>;
       const example: Partial<Record<AirClass, string>> = {};
+      let failedRuns = 0;
+      let otherRuns = 0;
+      let otherFailures = 0;
+      const stuck: Record<string, number> = {};
+      const stuckRuns: Record<string, number> = {};
+      const stuckExample: Record<string, string> = {};
       for (const i of runs) {
         const res = runOne(i);
         judged += res.judged;
@@ -105,7 +118,17 @@ describe("M2b stress (B4, B7, B8)", () => {
           classes[c] += res.classes[c];
           if (example[c] === undefined && res.firstOf[c] !== undefined) example[c] = `run ${i} (seed ${BASE_SEED + i}, ${res.size} m) tick ${res.firstOf[c]}`;
         }
+        for (const [k, v] of Object.entries(res.stuck)) {
+          stuck[k] = (stuck[k] ?? 0) + v;
+          stuckRuns[k] = (stuckRuns[k] ?? 0) + 1;
+          if (stuckExample[k] === undefined) stuckExample[k] = `run ${i} (seed ${BASE_SEED + i}, ${res.size} m) window ending at tick ${res.firstStuck[k]}`;
+        }
         if (res.failures.length) {
+          failedRuns++;
+          if (res.otherCount) {
+            otherRuns++;
+            otherFailures += res.otherCount;
+          }
           if (process.env.STRESS_KINDS) for (const f of res.failures) console.log(`KIND ${f.what.replace(/-?[0-9]+/g, "#")} | mode ${f.s.mode}`);
           if (process.env.STRESS_SUMMARY) console.log(`SUM run ${i} size ${res.size} ${res.failures[0].what.replace(/[0-9]+/g, "#")} mode ${res.failures[0].s.mode} at (${Math.round(res.failures[0].s.x / 1000)}, ${Math.round(res.failures[0].s.y / 1000)}, ${Math.round(res.failures[0].s.z / 1000)})`);
           if (failed.length < 5) failed.push(report(i, res));
@@ -122,6 +145,8 @@ describe("M2b stress (B4, B7, B8)", () => {
       console.log(`stress: approved exception by M2a surface: ${Object.entries(causes).map(([k, v]) => `${k} ${v.toLocaleString("en")}`).join(", ")}`);
       expect(total).toBe(airTicks);
       console.log(`stress: largest horizontal push-out beyond a tick's own travel ${Math.round(pushOut)} mm (limit: the head's diameter)`);
+      console.log(`stress: B7 windows failing "never stuck": ${Object.keys(stuck).length ? Object.entries(stuck).map(([k, v]) => `${k}: ${v.toLocaleString("en")} windows in ${stuckRuns[k].toLocaleString("en")} runs (first: ${stuckExample[k]})`).join("; ") : "none"}`);
+      console.log(`stress: RESULT ${failedRuns === 0 ? "PASS" : "FAIL"}: ${failedRuns.toLocaleString("en")} of ${runs.length.toLocaleString("en")} runs failed at least one rule (first ${failed.length} shown in full above); failures of rules other than B7 "never stuck": ${otherFailures.toLocaleString("en")} in ${otherRuns.toLocaleString("en")} runs`);
       expect(failed).toEqual([]);
     },
     900_000,

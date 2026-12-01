@@ -58,6 +58,12 @@ export function rules2Checker(W: World, R: number) {
   let window: TickSample[] = [];
   let judged = 0;
   let reversalWindows = 0;
+  /** Windows that failed B7, by whether they held a reversal and any contact. */
+  const stuckWindows: Record<string, number> = {};
+  let lastStuck: string | null = null;
+  /** For the diagnostic above: the last direction of travel, and whether one changed unasked. */
+  let lastSpeedSign = 0;
+  let uncommandedFlip = false;
   let m2aPushTicks = 0;
   let airTicks = 0;
   let edgeReverseTicks = 0;
@@ -143,6 +149,7 @@ export function rules2Checker(W: World, R: number) {
     const airM2a = rule === MODE.air; // Air speed rules are M2a's (B2), checked against the twin below
 
     lastAirClass = null;
+    lastStuck = null;
     if (rule === MODE.air) {
       airTicks++;
       // B2: the same tick with the unchanged M2a engine, on the world without the ramps.
@@ -257,14 +264,29 @@ export function rules2Checker(W: World, R: number) {
     // B7 (c): never stuck.
     if (window.length === 0) window.push({ x: prev.x, y: prev.y, z: prev.z, speed: 0, mode: prev.mode, contact: false });
     window.push({ x: s.x, y: s.y, z: s.z, speed: s.speed, mode: s.mode, contact });
+    // A change of direction of travel is "asked for" when the throttle points the new way.
+    if (s.speed !== 0) {
+      const sg = Math.sign(s.speed);
+      const asked = input.boost ? 1 : Math.sign(input.throttle); // boost drives forwards whatever the throttle
+      if (lastSpeedSign !== 0 && sg !== lastSpeedSign && asked !== sg) uncommandedFlip = true;
+      lastSpeedSign = sg;
+    }
     if (window.length === WINDOW + 1) {
       const res = judgeWindow(window);
       if (res.judged) judged++;
       if (res.judged && res.reversal) reversalWindows++;
-      if (!res.ok) fail(`stuck: moved ${Math.round(Math.sqrt(res.displacement2))} mm, needed ${Math.round(res.required10 / 10)} mm (E_free ${res.eFree}, E_contact ${res.eContact})`);
+      if (!res.ok) {
+        // Diagnostic only (never an exemption): did the player's own input ask for both directions?
+        const commanded = !uncommandedFlip;
+        const cat = `${res.reversal ? (commanded ? "reversal asked for by the input" : "reversal the input did not ask for") : "no reversal"}, ${res.eContact > 0 ? "with contact" : "no contact"}`;
+        stuckWindows[cat] = (stuckWindows[cat] ?? 0) + 1;
+        lastStuck = cat;
+      }
+      if (!res.ok) fail(`stuck: moved ${Math.round(Math.sqrt(res.displacement2))} mm, needed ${Math.round(res.required10 / 10)} mm (E_free ${res.eFree}, E_contact ${res.eContact}${res.reversal ? ", with a reversal" : ""})`);
       window = [{ ...window[window.length - 1], speed: 0, contact: false }];
+      uncommandedFlip = false;
     }
     return out;
   }
-  return { step, judged: () => judged, fallLimit: FALL_LIMIT, m2aPushTicks: () => m2aPushTicks, airTicks: () => airTicks, edgeReverseTicks: () => edgeReverseTicks, identicalTicks: () => identicalTicks, maxPushOut: () => maxPushOut, airClasses: () => ({ ...airClasses }), takeOffTicks: () => takeOffTicks, takeOffVertical: () => takeOffVertical, exceptionCauses: () => ({ ...exceptionCauses }), lastAirClass: () => lastAirClass, maxExceptionDy: () => maxExceptionDy, reversalWindows: () => reversalWindows };
+  return { step, judged: () => judged, fallLimit: FALL_LIMIT, m2aPushTicks: () => m2aPushTicks, airTicks: () => airTicks, edgeReverseTicks: () => edgeReverseTicks, identicalTicks: () => identicalTicks, maxPushOut: () => maxPushOut, airClasses: () => ({ ...airClasses }), takeOffTicks: () => takeOffTicks, takeOffVertical: () => takeOffVertical, exceptionCauses: () => ({ ...exceptionCauses }), lastAirClass: () => lastAirClass, maxExceptionDy: () => maxExceptionDy, reversalWindows: () => reversalWindows, stuckWindows: () => ({ ...stuckWindows }), lastStuck: () => lastStuck };
 }

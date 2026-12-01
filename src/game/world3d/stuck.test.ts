@@ -60,6 +60,16 @@ describe("B7 never-stuck judge", () => {
     expect(r).toMatchObject({ judged: true, ok: true });
   });
 
+  it("full-stick circling in the air (90°/s for one second, 15 m/s) passes", () => {
+    const r = judgeWindow(
+      window(AIR, (i) => {
+        const a = ((i - 0.5) * (Math.PI / 2)) / WINDOW;
+        return { dx: Math.round(300 * Math.sin(a)), dz: Math.round(300 * Math.cos(a)), speed: 300 };
+      }),
+    );
+    expect(r).toMatchObject({ judged: true, ok: true });
+  });
+
   it("the threshold is exactly 0.5 × E_free + 0.2 × E_contact", () => {
     // 25 free ticks and 25 contact ticks at 100: E_free 2,500, E_contact 2,500 → 1,250 + 500 = 1,750 mm.
     const at = (dz: number) => judgeWindow(window(GROUND, (i) => ({ dx: 0, dz: i === 1 ? dz : 0, speed: 100, contact: i > 25 })));
@@ -73,33 +83,53 @@ describe("B7 never-stuck judge", () => {
     expect(r.ok).toBe(true);
   });
 
-  it("reversals are judged too: own speed counts with its sign (no exemption)", () => {
-    // 25 ticks forwards at 100 mm/tick, then 25 ticks backing at 40 mm/tick along the
-    // same line: E = 2,500 − 1,000 = 1,500 mm, required 750 mm; it ends 1,500 mm from the start.
-    const straight = judgeWindow(window(GROUND, (i) => (i <= 25 ? { dx: 0, dz: 100, speed: 100 } : { dx: 0, dz: -40, speed: -40 })));
-    expect(straight).toMatchObject({ judged: true, ok: true, reversal: true, eFree: 1_500 });
-    // The same speeds but pinned while backing (no movement on those ticks, in contact): E_free
-    // 2,500, E_contact −1,000 → required |1,250 − 200| = 1,050 mm; it still ends 2,500 mm away.
-    const pinnedBack = judgeWindow(window(GROUND, (i) => (i <= 25 ? { dx: 0, dz: 100, speed: 100 } : { dx: 0, dz: 0, speed: -40, contact: true })));
-    expect(pinnedBack).toMatchObject({ judged: true, ok: true, reversal: true });
-    // Pinned the whole time while backing up fails, exactly as when pinned going forwards.
+  it("travel is a distance: backing up adds to it and never cancels travel forwards", () => {
+    // 25 ticks forwards at 100 mm/tick, then 25 backing at 40: E_free = 2,500 + 1,000 = 3,500 mm.
+    const r = judgeWindow(window(GROUND, (i) => (i <= 25 ? { dx: 0, dz: 100, speed: 100 } : { dx: 0, dz: -40, speed: -40 })));
+    expect(r).toMatchObject({ judged: true, reversal: true, eFree: 3_500, eContact: 0, required10: 17_500 });
+    // It ends 1,500 mm from the start, short of the 1,750 mm needed: it fails, though nothing held it.
+    expect(r.ok).toBe(false);
+  });
+
+  it("equal travel forwards and back, ending near the start, fails", () => {
+    // 25 ticks forwards and 25 back at 100 mm/tick along the same line: E = 5,000 mm, moved 0.
+    const r = judgeWindow(window(GROUND, (i) => (i <= 25 ? { dx: 0, dz: 100, speed: 100 } : { dx: 0, dz: -100, speed: -100 })));
+    expect(r).toMatchObject({ judged: true, ok: false, reversal: true, eFree: 5_000 });
+    // In the air too (3D), with a little net movement left over.
+    const air = judgeWindow(window(AIR, (i) => (i <= 25 ? { dx: 0, dz: 300, speed: 300 } : { dx: 0, dz: -280, speed: -280 })));
+    expect(air).toMatchObject({ judged: true, ok: false, reversal: true });
+  });
+
+  it("a dragon bouncing between two walls fails", () => {
+    // Turned round at each wall 1 m apart: 5 ticks at 200 mm/tick, touching the wall on the tick it
+    // turns, then back the other way, ten legs. Travel 10 m; it ends where it began.
+    const r = judgeWindow(
+      window(GROUND, (i) => {
+        const leg = Math.floor((i - 1) / 5);
+        const dir = leg % 2 === 0 ? 1 : -1;
+        return { dx: 0, dz: 200 * dir, speed: 200, contact: i % 5 === 0 };
+      }),
+    );
+    expect(r.judged).toBe(true);
+    expect(r.eFree + r.eContact).toBe(10_000);
+    expect(r.displacement2).toBe(0);
+    expect(r.ok).toBe(false);
+    // The same with the speed reversing at each wall (backing between them) fails too.
+    const backing = judgeWindow(window(GROUND, (i) => ((Math.floor((i - 1) / 5) % 2 === 0 ? { dx: 0, dz: 40, speed: 40, contact: i % 5 === 0 } : { dx: 0, dz: -40, speed: -40, contact: i % 5 === 0 }))));
+    expect(backing).toMatchObject({ judged: true, ok: false, reversal: true });
+  });
+
+  it("pinned while backing up fails; backing up freely in a straight line passes", () => {
     const pinned = judgeWindow(window(GROUND, () => ({ dx: 0, dz: 0, speed: -40, contact: true })));
-    expect(pinned).toMatchObject({ judged: true, ok: false });
-    // Backing up freely in a straight line covers what it should.
+    expect(pinned).toMatchObject({ judged: true, ok: false, eContact: 2_000 });
     const back = judgeWindow(window(GROUND, () => ({ dx: 0, dz: -40, speed: -40 })));
-    expect(back).toMatchObject({ judged: true, ok: true, eFree: -2_000 });
-    // Forwards and then back to about where it started covers less than 1 m on balance: not judged
-    // (as for any window whose own speed adds up to under 1 m).
-    const outAndBack = judgeWindow(window(GROUND, (i) => (i <= 10 ? { dx: 0, dz: 100, speed: 100 } : { dx: 0, dz: -25, speed: -25 })));
-    expect(outAndBack.judged).toBe(false);
+    expect(back).toMatchObject({ judged: true, ok: true, eFree: 2_000 });
   });
 
   it("a window that stops making progress after a reversal fails", () => {
-    // Forwards 20 ticks, then backing up but held in place (contact) — net own speed 2,000 − 1,200.
+    // Forwards 20 ticks, then backing up, held in place throughout: E = 2,000 + 1,200 = 3,200 mm.
     const r = judgeWindow(window(GROUND, (i) => (i <= 20 ? { dx: 0, dz: 0, speed: 100, contact: true } : { dx: 0, dz: 0, speed: -40, contact: true })));
-    expect(r.judged).toBe(false); // |E| = 800 mm < 1 m
-    const r2 = judgeWindow(window(GROUND, (i) => (i <= 40 ? { dx: 0, dz: 0, speed: 100, contact: true } : { dx: 0, dz: 0, speed: -40, contact: true })));
-    expect(r2).toMatchObject({ judged: true, ok: false }); // |E| = 3,600 mm, moved 0
+    expect(r).toMatchObject({ judged: true, ok: false, eContact: 3_200 });
   });
 
   it("windows that change mode, or are spent falling, are not judged (falls are covered by B8)", () => {
