@@ -18,7 +18,7 @@
 import { atan2Q, cosQ, isqrt, mulQ, signedAngle, sinQ, wrapAngle } from "./fixed";
 import { EDGE_STEER } from "./collide";
 import type { FlightState } from "./flight";
-import { rampTop, rampWalkable } from "./ground";
+import { edgeRise, rampTop, rampWalkable } from "./ground";
 import { groundHeight, type Box, type Pillar, type Ramp, type World } from "./world";
 
 /** Turn per tick in a pocket or when every way is blocked (angle units, ≈ 660°/s). */
@@ -36,12 +36,6 @@ function outside(x: number, z: number, x0: number, x1: number, z0: number, z1: n
   return [x < x0 ? x0 - x : x > x1 ? x - x1 : 0, z < z0 ? z0 - z : z > z1 ? z - z1 : 0];
 }
 
-/** Does a disc of radius R at (x, z) overlap the rectangle (strictly)? */
-function discOverlaps(x: number, z: number, x0: number, x1: number, z0: number, z1: number, R: number): boolean {
-  const [ox, oz] = outside(x, z, x0, x1, z0, z1);
-  return ox * ox + oz * oz < R * R;
-}
-
 /** Where the head rests on a ramp (ground.ts rampTop): top + R is its resting height, or −1. */
 export function rampTopUnder(r: Ramp, x: number, z: number, R: number): number {
   return rampTop(r, x, z, R);
@@ -52,15 +46,15 @@ type Solid = {
   inside: (p: Pos) => boolean;
   /** Resting height on its top at (x, z) (top + R), or null when it has no top there. */
   top?: (x: number, z: number) => number | null;
-  /** Height under its underside (bottom − R), if any. */
-  bottom?: number;
+  /** Height under its underside at (x, z) (bottom − R), or null when it has no underside there. */
+  bottom?: (x: number, z: number) => number | null;
   /** Candidate horizontal ways out at height y, as positions. */
   exits: (p: Pos) => [number, number][];
   /** May the head be stopped on its top (false for the bank while falling: it slides). */
   stopOnTop: boolean;
 };
 
-function pillarSolid(p: Pillar, R: number): Solid {
+function m2aPillarSolid(p: Pillar, R: number): Solid {
   const rr = p.r + R;
   return {
     inside: (q) => (q.x - p.x) ** 2 + (q.z - p.z) ** 2 < rr * rr && q.y < p.h + R,
@@ -79,6 +73,31 @@ function pillarSolid(p: Pillar, R: number): Solid {
       }
       return [[x, z]];
     },
+    stopOnTop: true,
+  };
+}
+
+/**
+ * A pillar or pole against a ball of radius R (Ground and Falling): its side is a wall, and its rim
+ * is round to the ball (a ball just beyond the rim rests lower, on the rim), as for the ramps.
+ */
+function pillarSolid(p: Pillar, R: number): Solid {
+  const rr = p.r + R;
+  /** Resting height of the ball's centre over the top at (x, z), or null when it cannot touch it. */
+  const rest = (x: number, z: number): number | null => {
+    const d2 = (x - p.x) ** 2 + (z - p.z) ** 2;
+    if (d2 >= rr * rr) return null;
+    if (d2 <= p.r * p.r) return p.h + R;
+    const e = isqrt(d2) - p.r; // how far beyond the rim
+    return e >= R ? null : p.h + edgeRise(R, e * e);
+  };
+  return {
+    inside: (q) => {
+      const top = rest(q.x, q.z);
+      return top !== null && q.y < top;
+    },
+    top: rest,
+    exits: m2aPillarSolid(p, R).exits,
     stopOnTop: true,
   };
 }
@@ -104,11 +123,32 @@ function rectExits(x: number, z: number, x0: number, x1: number, z0: number, z1:
   return [[nx, nz], [x < x0 ? x0 - R : x1 + R, z], [x, z < z0 ? z0 - R : z1 + R]];
 }
 
+/**
+ * The deck against a ball of radius R (Ground and Falling): its edges are round to the ball, so a
+ * ball just beyond an edge rests lower, on the edge, as for the ramps and pillars.
+ */
 function deckSolid(b: Box, R: number): Solid {
+  /** How far above the top (below the underside) the ball's centre is when touching at (x, z). */
+  const reachBeyond = (x: number, z: number): number | null => {
+    const [ox, oz] = outside(x, z, b.x0, b.x1, b.z0, b.z1);
+    const o2 = ox * ox + oz * oz;
+    return o2 >= R * R ? null : edgeRise(R, o2);
+  };
   return {
-    inside: (q) => q.y > b.y0 - R && q.y < b.y1 + R && discOverlaps(q.x, q.z, b.x0, b.x1, b.z0, b.z1, R),
-    top: (x, z) => (discOverlaps(x, z, b.x0, b.x1, b.z0, b.z1, R) ? b.y1 + R : null),
-    bottom: b.y0 - R,
+    inside: (q) => {
+      // The true distance from the ball's centre to the box is less than R.
+      const [ox, oz] = outside(q.x, q.z, b.x0, b.x1, b.z0, b.z1);
+      const oy = q.y < b.y0 ? b.y0 - q.y : q.y > b.y1 ? q.y - b.y1 : 0;
+      return ox * ox + oy * oy + oz * oz < R * R;
+    },
+    top: (x, z) => {
+      const e = reachBeyond(x, z);
+      return e === null ? null : b.y1 + e;
+    },
+    bottom: (x, z) => {
+      const e = reachBeyond(x, z);
+      return e === null ? null : b.y0 - e;
+    },
     exits: (q) => rectExits(q.x, q.z, b.x0, b.x1, b.z0, b.z1, R),
     stopOnTop: true,
   };
@@ -164,7 +204,7 @@ function m2aDeckSolid(b: Box, R: number): Solid {
   return {
     inside: (q) => q.x > b.x0 - R && q.x < b.x1 + R && q.z > b.z0 - R && q.z < b.z1 + R && q.y > b.y0 - R && q.y < b.y1 + R,
     top: (x, z) => (x > b.x0 - R && x < b.x1 + R && z > b.z0 - R && z < b.z1 + R ? b.y1 + R : null),
-    bottom: b.y0 - R,
+    bottom: (x, z) => (x > b.x0 - R && x < b.x1 + R && z > b.z0 - R && z < b.z1 + R ? b.y0 - R : null),
     exits: (q) => [[b.x0 - R, q.z], [b.x1 + R, q.z], [q.x, b.z0 - R], [q.x, b.z1 + R]],
     stopOnTop: true,
   };
@@ -181,7 +221,7 @@ function m2aDeckSolid(b: Box, R: number): Solid {
 function solidsFor(w: World, R: number, kind: Kind, reach: GroundReach | null): { act: Solid[]; check: Solid[] } {
   const ramps = w.ramps.map((r) => ({ r, s: rampSolid(r, R, kind !== "fall" || rampWalkable(r)) }));
   if (kind === "air" || kind === "airAll") {
-    const m2a = [...w.pillars, ...w.poles].map((p) => pillarSolid(p, R));
+    const m2a = [...w.pillars, ...w.poles].map((p) => m2aPillarSolid(p, R));
     m2a.push(m2aDeckSolid(w.deck, R), groundSolid(w, R));
     const all = [...m2a, ...ramps.map((x) => x.s)];
     return { act: kind === "air" ? ramps.map((x) => x.s) : all, check: all };
@@ -233,16 +273,21 @@ export function resolveStrict(s: FlightState, prev: Pos, w: World, R: number, ki
         continue;
       }
       // Stop under its underside if the head moved up into it this tick.
-      if (solid.bottom !== undefined && s.y > prev.y && solid.bottom >= prev.y && solid.bottom < s.y) {
-        s.y = solid.bottom;
+      const bottom = solid.bottom ? solid.bottom(s.x, s.z) : null;
+      if (bottom !== null && s.y > prev.y && bottom >= prev.y && bottom < s.y) {
+        s.y = bottom;
         continue;
       }
       // Otherwise out sideways, the shortest way that clears it.
+      // Never further than this tick's travel plus the head's diameter: a head deep in a long solid
+      // (such as the end of a ramp) is not carried across it; it slides or turns instead (below).
+      const reachOut = Math.abs(s.speed) + 2 * R;
       let best: [number, number] | null = null;
       let bestD = 0;
       for (const [x, z] of solid.exits(s)) {
         if (solid.inside({ x, y: s.y, z })) continue;
         const d = (x - s.x) * (x - s.x) + (z - s.z) * (z - s.z);
+        if (d > reachOut * reachOut) continue;
         if (!best || d < bestD) {
           best = [x, z];
           bestD = d;
@@ -318,7 +363,10 @@ export function resolveStrict(s: FlightState, prev: Pos, w: World, R: number, ki
       if (!c.inside(s)) continue;
       const top = c.top ? c.top(s.x, s.z) : null;
       if (s.y < prev.y && top !== null && top <= prev.y && top > s.y) s.y = top;
-      else if (c.bottom !== undefined && s.y > prev.y && c.bottom >= prev.y && c.bottom < s.y) s.y = c.bottom;
+      else {
+        const bottom = c.bottom ? c.bottom(s.x, s.z) : null;
+        if (bottom !== null && s.y > prev.y && bottom >= prev.y && bottom < s.y) s.y = bottom;
+      }
     }
     if (check.some((c) => c.inside(s))) s.y = prev.y;
   }

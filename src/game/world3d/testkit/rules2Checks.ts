@@ -42,6 +42,7 @@ export function rules2Checker(W: World, R: number) {
   let airTicks = 0;
   let edgeReverseTicks = 0;
   let identicalTicks = 0;
+  let maxPushOut = 0;
 
   /** Resting height under the head at (x, z), no higher than yMax. */
   const restAt = (x: number, z: number, yMax: number) => surfaceAt(W, x, z, yMax, R).top + R;
@@ -55,15 +56,24 @@ export function rules2Checker(W: World, R: number) {
     for (const v of [s.x, s.y, s.z, s.yaw, s.pitch, s.bank, s.speed, s.vy]) if (!Number.isInteger(v) || Object.is(v, -0)) fail("non-integer or -0 state");
 
     // B7 (b): never below a surface or inside a solid.
+    // On the ground a walkable top up to 0.3 m above the feet is a step, climbed like a 40° ramp
+    // (Spec §8.3): while climbing it the head may be up to that much below where it rests on it, as
+    // for the walkable ramps below. Never in the air or while falling.
+    const stepAllowance = s.mode === MODE.ground ? GROUND.stepUp : 0;
+    const ys = s.y + stepAllowance;
     for (const p of solids) {
-      const rr = p.r + R;
-      if ((s.x - p.x) ** 2 + (s.z - p.z) ** 2 < rr * rr && s.y < p.h + R) fail("inside a pillar or pole");
+      // A pillar or pole as a solid cylinder against a round head (distance to its nearest point).
+      if ((s.x - p.x) ** 2 + (s.z - p.z) ** 2 >= (p.r + R) ** 2) continue;
+      const e = Math.max(0, Math.hypot(s.x - p.x, s.z - p.z) - p.r);
+      const ey = Math.max(0, ys - p.h);
+      if (e * e + ey * ey < R * R - 1e-6) fail("inside a pillar or pole");
     }
     {
       // The deck as a solid box against a round head (distance to its nearest point).
       const b = W.deck;
       const ex = s.x - Math.max(b.x0, Math.min(b.x1, s.x));
-      const ey = s.y - Math.max(b.y0, Math.min(b.y1, s.y));
+      const yy = s.y >= b.y1 ? ys : s.y; // the allowance is for stepping onto its top only
+      const ey = yy - Math.max(b.y0, Math.min(b.y1, yy));
       const ez = s.z - Math.max(b.z0, Math.min(b.z1, s.z));
       if (ex * ex + ey * ey + ez * ez < R * R) fail("inside the deck");
     }
@@ -92,6 +102,12 @@ export function rules2Checker(W: World, R: number) {
     const rule = tookOff ? MODE.air : prev.mode;
     /** (a): Δy lies between 0 and the tick's own vertical speed v (a surface only cancels movement). */
     const onlyCancels = (v: number) => (v < 0 ? dy >= v && dy <= 0 : v > 0 ? dy <= v && dy >= 0 : dy === 0);
+
+    // Horizontal movement: the tick's own travel plus at most the head's diameter of push-out (the
+    // shortest way out of a solid the head moved into); never a jump across the world.
+    const extra = h - Math.max(Math.abs(prev.speed), Math.abs(s.speed));
+    if (extra > maxPushOut) maxPushOut = extra;
+    if (extra > 2 * R) fail(`horizontal jump: moved ${Math.round(h)} mm at speed ${prev.speed}`);
 
     // (g) every tick, every mode: brake at most 8, speed up at most 6.
     const dv = s.speed - prev.speed;
@@ -196,5 +212,5 @@ export function rules2Checker(W: World, R: number) {
     }
     return out;
   }
-  return { step, judged: () => judged, fallLimit: FALL_LIMIT, m2aPushTicks: () => m2aPushTicks, airTicks: () => airTicks, edgeReverseTicks: () => edgeReverseTicks, identicalTicks: () => identicalTicks, reversalWindows: () => reversalWindows };
+  return { step, judged: () => judged, fallLimit: FALL_LIMIT, m2aPushTicks: () => m2aPushTicks, airTicks: () => airTicks, edgeReverseTicks: () => edgeReverseTicks, identicalTicks: () => identicalTicks, maxPushOut: () => maxPushOut, reversalWindows: () => reversalWindows };
 }

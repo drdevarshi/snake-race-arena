@@ -50,7 +50,7 @@ export function runOne(i: number) {
     const broken = checker.step(prev, s, input, contactsBefore);
     for (const what of broken) fail(what, t);
   }
-  return { failures, size, log: { version: 2 as const, world: "sandbox-v2" as const, size, ticks: TICKS, changes }, judged: checker.judged(), reversals: checker.reversalWindows(), m2aPush: checker.m2aPushTicks(), airTicks: checker.airTicks(), edgeReverse: checker.edgeReverseTicks(), identical: checker.identicalTicks() };
+  return { failures, size, log: { version: 2 as const, world: "sandbox-v2" as const, size, ticks: TICKS, changes }, judged: checker.judged(), reversals: checker.reversalWindows(), m2aPush: checker.m2aPushTicks(), airTicks: checker.airTicks(), edgeReverse: checker.edgeReverseTicks(), identical: checker.identicalTicks(), pushOut: checker.maxPushOut() };
 }
 
 function report(i: number, res: ReturnType<typeof runOne>): string {
@@ -77,6 +77,7 @@ describe("M2b stress (B4, B7, B8)", () => {
       let edgeReverse = 0;
       let identical = 0;
       let reversals = 0;
+      let pushOut = 0;
       for (const i of runs) {
         const res = runOne(i);
         judged += res.judged;
@@ -85,6 +86,7 @@ describe("M2b stress (B4, B7, B8)", () => {
         edgeReverse += res.edgeReverse;
         identical += res.identical;
         reversals += res.reversals;
+        pushOut = Math.max(pushOut, res.pushOut);
         if (res.failures.length) {
           if (process.env.STRESS_KINDS) for (const f of res.failures) console.log(`KIND ${f.what.replace(/-?[0-9]+/g, "#")} | mode ${f.s.mode}`);
           if (process.env.STRESS_SUMMARY) console.log(`SUM run ${i} size ${res.size} ${res.failures[0].what.replace(/[0-9]+/g, "#")} mode ${res.failures[0].s.mode} at (${Math.round(res.failures[0].s.x / 1000)}, ${Math.round(res.failures[0].s.y / 1000)}, ${Math.round(res.failures[0].s.z / 1000)})`);
@@ -94,6 +96,7 @@ describe("M2b stress (B4, B7, B8)", () => {
       if (failed.length) console.log(failed.join("\n\n"));
       console.log(`stress: ${judged.toLocaleString("en")} one-second windows judged for "never stuck", ${reversals.toLocaleString("en")} of them with a reversal (forwards ↔ backing up)`);
       console.log(`stress: ${airTicks.toLocaleString("en")} Air ticks; ${identical.toLocaleString("en")} identical to the M2a engine (the rest touched a ramp, landed or used the listed exception); on ${m2aPush.toLocaleString("en")} of the identical ones M2a's own collision moved the head vertically (B2 vs B4 a, Spec §8.6); ${edgeReverse.toLocaleString("en")} ticks used the listed exception (backing into a wall turns the direction of travel along it)`);
+      console.log(`stress: largest horizontal push-out beyond a tick's own travel ${Math.round(pushOut)} mm (limit: the head's diameter)`);
       expect(failed).toEqual([]);
     },
     900_000,

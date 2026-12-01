@@ -18,6 +18,16 @@ export function rampWalkable(r: Ramp): boolean {
 }
 
 /**
+ * How high above an edge or rim the centre of a ball of radius R rests when its centre is a
+ * horizontal distance √o2 beyond it: √(R² − o2), rounded up, so the ball is never inside.
+ */
+export function edgeRise(R: number, o2: number): number {
+  const n = R * R - o2;
+  const r = isqrt(n);
+  return r * r < n ? r + 1 : r;
+}
+
+/**
  * Where a ball of radius R centred over (x, z) rests on a ramp or bank, as a "top" height t (its
  * centre rests at t + R), or −1 when the ball cannot touch the ramp's top there. The ball touches the
  * sloping top (or its edges) at the point that holds it highest: on the slope that is R × sin(slope)
@@ -38,6 +48,8 @@ export function rampTop(r: Ramp, x: number, z: number, R: number): number {
   if (lo > hi) return -1;
   const t = ideal < lo ? lo : ideal > hi ? hi : ideal;
   const at = rampHeight(r, r.rise < 0 ? z - t : z + t);
+  // Only touching the edge (exactly R away) is not resting on it, as for the deck and pillars.
+  if (rho2 - t * t <= 0) return -1;
   const top = at + isqrt(rho2 - t * t) - R;
   return top >= 0 ? top : -1;
 }
@@ -52,10 +64,9 @@ export type Surface = {
 
 /**
  * The highest surface top under a head at (x, z) that is no higher than `yMax`. `reach` is the
- * head's radius: the deck, pillar and pole tops count when they lie under any part of the head's
- * footprint (a disc of that radius), so the head can rest on an edge; ramps count where a ball of
- * that radius rests on them (rampTop). The floor and hill are always there, so a surface is always
- * found.
+ * head's radius: every top is where a ball of that radius rests on it, so the head can rest on an
+ * edge, a rim or a crest, lower when it is just beyond it (round edges; rampTop for the ramps). The
+ * floor and hill are always there, so a surface is always found.
  */
 export function surfaceAt(w: World, x: number, z: number, yMax: number, reach = 0, walkableOnly = false): Surface {
   let best: Surface = { top: groundHeight(w, x, z), walkable: true, ramp: null };
@@ -63,22 +74,28 @@ export function surfaceAt(w: World, x: number, z: number, yMax: number, reach = 
     if (walkableOnly && !walkable) return;
     if (top <= yMax && top > best.top) best = { top, walkable, ramp };
   };
-  // The footprint is a disc: it overlaps a rectangle when the rectangle's nearest point is closer than
-  // `reach` (strictly; touching is not overlapping, matching the collision tests).
-  const disc = (x0: number, x1: number, z0: number, z1: number): number => {
-    const ox = x < x0 ? x0 - x : x > x1 ? x - x1 : 0;
-    const oz = z < z0 ? z0 - z : z > z1 ? z - z1 : 0;
-    if (reach === 0) return ox === 0 && oz === 0 ? 0 : -1;
-    if (ox * ox + oz * oz >= reach * reach) return -1;
-    return isqrt(reach * reach - ox * ox); // the disc's half-width along z at the rectangle's nearest x
-  };
+  // With no reach: the point itself over a rectangle.
+  const disc = (x0: number, x1: number, z0: number, z1: number): number => (x >= x0 && x <= x1 && z >= z0 && z <= z1 ? 0 : -1);
+
   const d = w.deck;
-  if (disc(d.x0, d.x1, d.z0, d.z1) >= 0) consider(d.y1, true, null);
-  for (const p of [...w.pillars, ...w.poles]) {
-    const dx = x - p.x;
-    const dz = z - p.z;
-    const rr = p.r + reach;
-    if (reach > 0 ? dx * dx + dz * dz < rr * rr : dx * dx + dz * dz <= rr * rr) consider(p.h, true, null);
+  if (reach === 0) {
+    if (disc(d.x0, d.x1, d.z0, d.z1) >= 0) consider(d.y1, true, null);
+    for (const p of [...w.pillars, ...w.poles]) if ((x - p.x) ** 2 + (z - p.z) ** 2 <= p.r * p.r) consider(p.h, true, null);
+  } else {
+    // Where the head (a ball of radius `reach`) rests: on the top, or lower on a round edge or rim
+    // when it is just beyond it (it touches the edge before its centre is over it).
+    const ox = x < d.x0 ? d.x0 - x : x > d.x1 ? x - d.x1 : 0;
+    const oz = z < d.z0 ? d.z0 - z : z > d.z1 ? z - d.z1 : 0;
+    const o2 = ox * ox + oz * oz;
+    if (o2 < reach * reach) consider(d.y1 + edgeRise(reach, o2) - reach, true, null);
+    for (const p of [...w.pillars, ...w.poles]) {
+      const d2 = (x - p.x) ** 2 + (z - p.z) ** 2;
+      if (d2 <= p.r * p.r) consider(p.h, true, null);
+      else {
+        const e = isqrt(d2) - p.r;
+        if (e < reach) consider(p.h + edgeRise(reach, e * e) - reach, true, null);
+      }
+    }
   }
   for (const r of w.ramps) {
     if (reach === 0) {

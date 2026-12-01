@@ -140,7 +140,11 @@ describe("B6 slopes: walkable up to 40°, steeper faces are walls", () => {
     const contacts = s.contacts;
     const { states } = drive(s, { throttle: 8 }, 300, size);
     expect(states.every((t) => t.mode === MODE.ground && t.y === R)).toBe(true);
-    expect(Math.min(...states.map((t) => t.z))).toBeGreaterThanOrEqual(BANK.z1 + R);
+    // The head is a ball: standing at its foot it touches the 55° face (not the foot's edge) when its
+    // centre is R(1 − cos θ)/sin θ from the foot, and never comes closer.
+    const theta = Math.atan2(BANK.h, BANK.z1 - BANK.z0);
+    const touch = (R * (1 - Math.cos(theta))) / Math.sin(theta);
+    expect(Math.min(...states.map((t) => t.z))).toBeGreaterThanOrEqual(BANK.z1 + touch);
     expect(s.contacts).toBeGreaterThan(contacts);
   });
 
