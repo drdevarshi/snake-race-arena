@@ -7,7 +7,7 @@ const GROUND = 1;
 const AIR = 0;
 
 /** Builds a window by stepping a head: `move(i)` gives tick i's displacement, speed and contact. */
-function window(mode: number, move: (i: number) => { dx: number; dz: number; dy?: number; speed: number; contact?: boolean; asked?: number }): TickSample[] {
+function window(mode: number, move: (i: number) => { dx: number; dz: number; dy?: number; speed: number; contact?: boolean; asked?: number; ruled?: boolean }): TickSample[] {
   const samples: TickSample[] = [{ x: 0, y: 1_000, z: 0, speed: 0, mode, contact: false }];
   let { x, y, z } = samples[0];
   for (let i = 1; i <= WINDOW; i++) {
@@ -15,8 +15,9 @@ function window(mode: number, move: (i: number) => { dx: number; dz: number; dy?
     x += m.dx;
     y += m.dy ?? 0;
     z += m.dz;
-    // `asked`: the direction of travel the input asks for (default: the way it is going).
-    samples.push({ x, y, z, speed: m.speed, mode, contact: m.contact ?? false, asked: m.asked ?? Math.sign(m.speed) });
+    // `asked`: the direction of travel the input asks for (default: the way it is going). `ruled`:
+    // the speed is exactly the speed rules' (default; a collision changing the speed sets false).
+    samples.push({ x, y, z, speed: m.speed, mode, contact: m.contact ?? false, asked: m.asked ?? Math.sign(m.speed), ruled: m.ruled ?? true });
   }
   return samples;
 }
@@ -193,10 +194,10 @@ describe("B7 never-stuck judge", () => {
   it("a wall that throws the dragon back while the input asks to back up does not start a phase", () => {
     // Forwards at 100; the input asks to back up from tick 11; braking at 8 (still forwards); on
     // tick 16 it hits a wall that throws it back at −40 (a change the speed rules never make), with
-    // the input still asking to back up; it carries on backing up at −40.
+    // the input still asking to back up; it carries on backing up at −40 (the rules hold −40).
     const speed = (i: number) => (i <= 10 ? 100 : i <= 15 ? 100 - 8 * (i - 10) : -40);
     const asked = (i: number) => (i <= 10 ? 1 : -1);
-    const r = judgeWindow(window(GROUND, (i) => ({ dx: 0, dz: speed(i), speed: speed(i), contact: i === 16, asked: asked(i) })));
+    const r = judgeWindow(window(GROUND, (i) => ({ dx: 0, dz: speed(i), speed: speed(i), contact: i === 16, asked: asked(i), ruled: i !== 16 })));
     const fwd = 10 * 100 + (92 + 84 + 76 + 68 + 60);
     const back = 35 * 40;
     expect(r).toMatchObject({ judged: true, reversal: true, phases: 1, measured: Math.abs(fwd - back) });
@@ -206,12 +207,24 @@ describe("B7 never-stuck judge", () => {
     // The tick-by-tick reading: the turn the input asked for stops being "by the rules" at the wall.
     const st = newTurnState();
     const turned: number[] = [];
-    let p = 100;
-    for (let i = 1; i <= WINDOW; i++) {
-      if (turnStep(st, p, speed(i), asked(i), GROUND)) turned.push(i);
-      p = speed(i);
-    }
+    for (let i = 1; i <= WINDOW; i++) if (turnStep(st, speed(i), asked(i), i !== 16)) turned.push(i);
     expect(turned).toEqual([]);
+  });
+
+  it("at low speed too: a collision taking the speed from +8 to −6 is not a turn the input drove", () => {
+    // Braking under the rules (the input asking to back up) down to +8; then a collision changes the
+    // speed to −6 in one tick. The Ground rules never do that (crossing zero, braking stops at 0 for
+    // that tick: +8 → 0 → −6), so however small the change, it is not the rules': no phase.
+    const v = [...ruleSpeeds(48, (i) => (i <= 5 ? -40 : -40)).slice(0, 5)]; // 40, 32, 24, 16, 8
+    expect(v).toEqual([40, 32, 24, 16, 8]);
+    const speeds = [...v, -6, ...ruleSpeeds(-6, () => -40).slice(0, WINDOW - 6)];
+    const thrown = judgeWindow(window(GROUND, (i) => ({ dx: 0, dz: speeds[i - 1], speed: speeds[i - 1], contact: i === 6, asked: -1, ruled: i !== 6 })));
+    expect(thrown).toMatchObject({ judged: true, reversal: true, phases: 1 });
+    // The same speeds where the rules made them (+8 → 0 → −6, no collision) do start a phase.
+    const rules = [...v, ...ruleSpeeds(8, () => -40).slice(0, WINDOW - 5)];
+    expect(rules.slice(4, 7)).toEqual([8, 0, -6]);
+    const driven = judgeWindow(window(GROUND, (i) => ({ dx: 0, dz: rules[i - 1], speed: rules[i - 1], asked: -1 })));
+    expect(driven).toMatchObject({ judged: true, reversal: true, phases: 2 });
   });
 
   it("the return from a collision-induced reversal does not start a phase either", () => {
@@ -224,7 +237,7 @@ describe("B7 never-stuck judge", () => {
       v.push(s);
     }
     const asked = (i: number) => (i <= 10 ? 1 : i <= 25 ? -1 : 1);
-    const r = judgeWindow(window(GROUND, (i) => ({ dx: 0, dz: v[i - 1], speed: v[i - 1], contact: i === 16, asked: asked(i) })));
+    const r = judgeWindow(window(GROUND, (i) => ({ dx: 0, dz: v[i - 1], speed: v[i - 1], contact: i === 16, asked: asked(i), ruled: i !== 16 })));
     expect(v.some((x, k) => k > 25 && x > 0)).toBe(true); // it did turn back to forwards
     expect(r).toMatchObject({ judged: true, reversal: true, phases: 1 });
     // Also when the input asked for forwards throughout (thrown back, then returning by the rules).
@@ -234,21 +247,21 @@ describe("B7 never-stuck judge", () => {
       s = i <= 10 ? 100 : i === 11 ? -40 : towardSpeed(s, 100, 6, 8);
       w.push(s);
     }
-    const r2 = judgeWindow(window(GROUND, (i) => ({ dx: 0, dz: w[i - 1], speed: w[i - 1], contact: i === 11, asked: 1 })));
+    const r2 = judgeWindow(window(GROUND, (i) => ({ dx: 0, dz: w[i - 1], speed: w[i - 1], contact: i === 11, asked: 1, ruled: i !== 11 })));
     expect(r2).toMatchObject({ judged: true, reversal: true, phases: 1 });
   });
 
   it("a collision that stops the dragon dead is not part of a turn the input drove, though it backs up after", () => {
-    // The input asks to back up from tick 11; on tick 13 a wall stops it dead (100 → 0 in one tick,
-    // more than braking allows); it then backs up under the speed rules. The effect of the collision
-    // lasts beyond the contact tick: the reversal is still not one the input drove.
+    // The input asks to back up from tick 11; on tick 13 a wall stops it dead (84 → 0 in one tick,
+    // not the rules'); it then backs up under the speed rules. The effect of the collision lasts
+    // beyond the contact tick: the reversal is still not one the input drove.
     const v: number[] = [];
     let s = 100;
     for (let i = 1; i <= WINDOW; i++) {
       s = i <= 10 ? 100 : i <= 12 ? s - 8 : i === 13 ? 0 : towardSpeed(s, -40, 6, 8);
       v.push(s);
     }
-    const r = judgeWindow(window(GROUND, (i) => ({ dx: 0, dz: v[i - 1], speed: v[i - 1], contact: i === 13, asked: i <= 10 ? 1 : -1 })));
+    const r = judgeWindow(window(GROUND, (i) => ({ dx: 0, dz: v[i - 1], speed: v[i - 1], contact: i === 13, asked: i <= 10 ? 1 : -1, ruled: i !== 13 })));
     expect(r).toMatchObject({ judged: true, reversal: true, phases: 1 });
   });
 
@@ -256,12 +269,12 @@ describe("B7 never-stuck judge", () => {
     // Asked to back up while falling at 130 (the speed held for 10 ticks), then landing and braking
     // at 8 and backing up at 6: the turning point is one the input drove.
     const st = newTurnState();
-    turnStep(st, 130, 130, 1, GROUND); // travelling forwards, asking for forwards
+    turnStep(st, 130, 1, true); // travelling forwards, asking for forwards
     const turned: number[] = [];
     let p = 130;
     for (let i = 1; i <= 40; i++) {
       const v = i <= 10 ? 130 : towardSpeed(p, -40, 6, 8);
-      if (turnStep(st, p, v, -1, i <= 10 ? 2 : GROUND)) turned.push(i);
+      if (turnStep(st, v, -1, true)) turned.push(i); // held while falling, then the Ground rules
       p = v;
     }
     expect(turned).toEqual([28]); // 130 − 8 × 17 = −6: through zero on tick 28

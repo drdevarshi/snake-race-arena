@@ -42,6 +42,7 @@ export function runOne(i: number) {
   const firstOf: Partial<Record<AirClass, number>> = {};
   /** The first failing B7 window of each kind in this run. */
   const firstStuck: Record<string, number> = {};
+  let firstModeFail = -1;
 
   for (let t = 0; t < TICKS; t++) {
     if (t === nextChange) {
@@ -55,12 +56,13 @@ export function runOne(i: number) {
     if (process.env.TRACE_RUN && Number(process.env.TRACE_RUN) === i && t >= Number(process.env.TRACE_FROM ?? 0) && t < Number(process.env.TRACE_FROM ?? 0) + Number(process.env.TRACE_N ?? 40)) console.log(`tr t${t} m${s.mode} (${s.x}, ${s.y}, ${s.z}) spd ${s.speed} vy ${s.vy} yaw ${s.yaw} c${s.contacts} in ${JSON.stringify(input)}`);
     const broken = checker.step(prev, s, input, contactsBefore);
     for (const what of broken) fail(what, t);
+    if (checker.lastModeWouldFail() && firstModeFail === -1) firstModeFail = t;
     const st = checker.lastStuck();
     if (st !== null && firstStuck[st] === undefined) firstStuck[st] = t;
     const cls = checker.lastAirClass();
     if (cls !== null && firstOf[cls] === undefined) firstOf[cls] = t;
   }
-  return { failures, size, log: { version: 2 as const, world: "sandbox-v2" as const, size, ticks: TICKS, changes }, judged: checker.judged(), reversals: checker.reversalWindows(), multiPhase: checker.multiPhaseWindows(), m2aPush: checker.m2aPushTicks(), airTicks: checker.airTicks(), edgeReverse: checker.edgeReverseTicks(), identical: checker.identicalTicks(), pushOut: checker.maxPushOut(), classes: checker.airClasses(), takeOff: checker.takeOffTicks(), takeOffVertical: checker.takeOffVertical(), causes: checker.exceptionCauses(), exceptionDy: checker.maxExceptionDy(), firstOf, stuck: checker.stuckWindows(), firstStuck, otherCount };
+  return { failures, size, log: { version: 2 as const, world: "sandbox-v2" as const, size, ticks: TICKS, changes }, judged: checker.judged(), reversals: checker.reversalWindows(), multiPhase: checker.multiPhaseWindows(), modeExcluded: checker.modeExcluded(), modeWouldFail: checker.modeExcludedWouldFail(), firstModeFail, m2aPush: checker.m2aPushTicks(), airTicks: checker.airTicks(), edgeReverse: checker.edgeReverseTicks(), identical: checker.identicalTicks(), pushOut: checker.maxPushOut(), classes: checker.airClasses(), takeOff: checker.takeOffTicks(), takeOffVertical: checker.takeOffVertical(), causes: checker.exceptionCauses(), exceptionDy: checker.maxExceptionDy(), firstOf, stuck: checker.stuckWindows(), firstStuck, otherCount };
 }
 
 function report(i: number, res: ReturnType<typeof runOne>): string {
@@ -89,6 +91,10 @@ describe("M2b stress (B4, B7, B8)", () => {
       let identical = 0;
       let reversals = 0;
       let multiPhase = 0;
+      let modeExcl = 0;
+      let modeFail = 0;
+      let modeFailRuns = 0;
+      let modeFailExample = "";
       let pushOut = 0;
       let takeOff = 0;
       let takeOffVertical = 0;
@@ -111,6 +117,12 @@ describe("M2b stress (B4, B7, B8)", () => {
         identical += res.identical;
         reversals += res.reversals;
         multiPhase += res.multiPhase;
+        modeExcl += res.modeExcluded;
+        modeFail += res.modeWouldFail;
+        if (res.modeWouldFail) {
+          modeFailRuns++;
+          if (!modeFailExample) modeFailExample = `run ${i} (seed ${BASE_SEED + i}, ${res.size} m) window ending at tick ${res.firstModeFail}`;
+        }
         pushOut = Math.max(pushOut, res.pushOut);
         takeOff += res.takeOff;
         takeOffVertical += res.takeOffVertical;
@@ -147,6 +159,7 @@ describe("M2b stress (B4, B7, B8)", () => {
       console.log(`stress: approved exception by M2a surface: ${Object.entries(causes).map(([k, v]) => `${k} ${v.toLocaleString("en")}`).join(", ")}`);
       expect(total).toBe(airTicks);
       console.log(`stress: largest horizontal push-out beyond a tick's own travel ${Math.round(pushOut)} mm (limit: the head's diameter)`);
+      console.log(`stress: report only (B7 c leaves these out: "entirely in Air or entirely in Ground; falling is covered by B8"): ${modeExcl.toLocaleString("en")} windows with E ≥ 1 m left out because they are mixed or falling; measured in 3D against the same threshold, ${modeFail.toLocaleString("en")} would fail, in ${modeFailRuns.toLocaleString("en")} runs${modeFailExample ? ` (first: ${modeFailExample})` : ""}`);
       console.log(`stress: B7 windows failing "never stuck": ${Object.keys(stuck).length ? Object.entries(stuck).map(([k, v]) => `${k}: ${v.toLocaleString("en")} windows in ${stuckRuns[k].toLocaleString("en")} runs (first: ${stuckExample[k]})`).join("; ") : "none"}`);
       console.log(`stress: RESULT ${failedRuns === 0 ? "PASS" : "FAIL"}: ${failedRuns.toLocaleString("en")} of ${runs.length.toLocaleString("en")} runs failed at least one rule (first ${failed.length} shown in full above); failures of rules other than B7 "never stuck": ${otherFailures.toLocaleString("en")} in ${otherRuns.toLocaleString("en")} runs`);
       expect(failed).toEqual([]);
