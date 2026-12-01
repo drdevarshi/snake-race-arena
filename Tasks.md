@@ -50,15 +50,17 @@
 - [x] Engine modes Air, Ground and Falling; landing, ground movement, slopes, falling, take-off
 - [x] Log version 2; version 1 logs replay with M2a rules; M2a codes kept as fixtures
 - [x] Three v2 scripted flights with golden codes (`f2ab1a7a`, `dc9c4098`, `82fe3cd7`)
-- [x] Visual: supported body segments settle (slopes included), unsupported segments drape over edges and narrow pillar tops (conflict between B5 (a) and (c) on drops: `Spec.md` §8.6 item 11)
+- [x] Visual: supported body segments settle (slopes included), unsupported segments drape over edges and narrow pillar tops (support as clarified by C2, `Spec.md` §8.6)
 - [x] Ground camera and blending; scene art for ramps and bank; HUD mode; i18n (as built: `Spec.md` §8.6 items 12–13)
-- [x] Tests B1–B12, including the per-tick transition rules (B4), body support while moving and support definitions (B5), the seeded, reproducible 10,000-run mixed stress test with per-tick contact accounting and a unit-tested stuck checker (B7), the derived maximum fall time with uphill, flat and downhill edge cases (B8), and the preserved M2a version 1 regression suite
+- [x] Tests B1–B12, including the per-tick transition rules (B4), body support while moving and support definitions (B5), the seeded, reproducible 10,000-run mixed stress test with per-tick contact accounting and a unit-tested stuck checker (B7; the stress test currently fails on reversal windows pending the owner decision below), the derived maximum fall time with uphill, flat and downhill edge cases (B8), and the preserved M2a version 1 regression suite
 - [x] Typecheck, tests, build; patch with SHA-256; PR description
 - [x] Corrections after the independent review (B2, B4, B5, B7, B11): exemptions removed, every rule checked on every tick, ring and frame, camera checked against the real view frustum
 - [x] Owner decisions on B2 vs B4 (a) and on B5 support: approved clarifications C1 and C2 (30 Nov), recorded in `Spec.md` §8.6 without changing the original criteria text
 - [x] C1 implemented: every Air tick in one of six mutually exclusive classes (adding up to all Air ticks); the M2a vertical-collision exception counted and attributed separately; B4 (a) in full on ramps, Ground, Falling and landing
 - [x] C2 implemented: supported only when the resting place is reachable within the 30° bend limit (same definition in placement and tests); explicit tests for the deck's far edge and Ramp B's 15 m drop at both sizes; all B5 scenarios pass with no exemptions
-- [ ] Owner confirmation of the remaining `Spec.md` §8.6 interpretations (items 2–10, 12–13)
+- [x] B7 judge corrected (v3 review): unsigned travel, every eligible window judged, judge unit tests for reversals, wall bouncing, sliding, turning away, circling and brief contact
+- [ ] **Owner decision on B7 stress inputs vs reversal windows (`Spec.md` §8.6 item 3): the 10,000-run stress test fails until then**
+- [ ] Owner confirmation of the remaining `Spec.md` §8.6 interpretations (items 2, 4–10, 12–13)
 
 ### 3.3 Verification (each must be recorded before M2b is COMPLETED)
 - [ ] CI green on the PR
@@ -93,10 +95,10 @@ Items F1–F7 are M2a review follow-ups: **pending, not completed**, deferred by
 | Suite | Tests | Status |
 |---|---|---|
 | Classic engine (`src/game/engine.test.ts`) | 16 | ✅ unchanged since P3 |
-| Dragon Lab and body (`src/game/dragon/*.test.ts`) | 57 | ✅ (includes B5 body support at 12 m and 20 m) |
-| World engine (`src/game/world3d/*.test.ts`) | 88 | ✅ (includes the M2a 10,000-flight stress test and the M2b 10,000-run v2 stress test, about 1 min each) |
-| Flight session, controls and camera (`src/game/flight/*.test.ts`) | 22 | ✅ (includes B11 camera over 400 seeded stress runs) |
-| **Total** | **183** | ✅ locally; CI pending on the PR |
+| Dragon Lab and body (`src/game/dragon/*.test.ts`) | 61 | ✅ (includes B5 body support at 12 m and 20 m, with the C2 drop tests) |
+| World engine (`src/game/world3d/*.test.ts`) | 106 | ❌ 105 pass; the M2b 10,000-run v2 stress test fails on reversal windows (B7, owner decision pending, `Spec.md` §8.6 item 3). The M2a 10,000-flight stress test passes |
+| Flight session, controls and camera (`src/game/flight/*.test.ts`) | 22 | ✅ (includes B11 camera over all 10,000 seeded stress runs) |
+| **Total** | **205** | 204 pass, 1 fails (locally, 30 Nov); CI not run |
 
 ## 6. Manual device testing status
 
