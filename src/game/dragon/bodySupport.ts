@@ -669,4 +669,3 @@ function rehang(pos: Vec3[], r: number[], hanging: boolean[], k: number, next: V
   }
   return best;
 }
-
