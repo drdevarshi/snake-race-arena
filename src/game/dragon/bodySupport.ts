@@ -4,8 +4,14 @@
  * Runs after the body rings have been laid along the head's trail, in Ground and Falling modes
  * (in Air the body follows the flight path exactly as in M2a). Works in world metres.
  *
- * Definitions (Spec §8.4, B5): a ring is **supported** when a walkable top lies directly beneath its
- * centre, at or below the centre, with at most 0.5 m between the ring's bottom and that top.
+ * Definitions (Spec §8.4, B5, with the owner's approved clarification C2 of 30 Nov, Spec §8.6):
+ * a walkable top directly beneath a ring's centre, at or below it, with at most 0.5 m between the
+ * ring's bottom and that top, is **in support range** (`supportOf`). The 0.5 m is a detection range,
+ * not a requirement to force the ring onto the surface: the ring is **supported** only when its
+ * resting place there is reachable without breaking the 30° bend limit, i.e. when the ring before it
+ * rests too, or (that ring hanging) when a segment of one spacing from it down or up to the resting
+ * height turns by at most 30° from the segment before it (`restReachable`). Otherwise it hangs and
+ * drapes over the edge.
  *
  * The rings are placed one by one from the head outwards, so every limit holds by construction:
  * - a **supported** ring rests on its surface at its own thickness (a), on the trail. A ring that has
@@ -38,6 +44,8 @@ export const MAX_BEND = (30 * Math.PI) / 180;
 const CLEARANCE = 0.95;
 /** Resting rings: on a slope they sit this fraction of their radius clear of it (and no closer to a solid). */
 const REST_CLEARANCE = 0.93;
+/** A resting ring is kept this fraction of its radius clear of every solid. */
+const REST_PUSH = 0.92;
 
 export type BodyContext = { world: World; mode: number; headRadius: number };
 
@@ -81,6 +89,50 @@ export function supportOf(w: World, p: Vec3, r: number): number | null {
   const s = surfaceAt(w, Math.round(p.x * 1000), Math.round(p.z * 1000), Math.floor(p.y * 1000), 0, true);
   const top = s.top / 1000;
   return p.y - r - top <= SUPPORT_REACH ? top + r * restHeightFactor(s.ramp) : null;
+}
+
+/**
+ * The lowest a hanging ring of radius r may be over (x, z): 0.95 r clear of the walkable top at or
+ * below yMax, measured square to it (on a slope, higher by 1 / cos of the slope).
+ */
+function hangLow(w: World, x: number, z: number, yMax: number, r: number): number {
+  const s = surfaceAt(w, Math.round(x * 1000), Math.round(z * 1000), Math.floor(yMax * 1000), 0, true);
+  let k = 1;
+  if (s.ramp) {
+    const L = s.ramp.z1 - s.ramp.z0;
+    k = Math.hypot(L, s.ramp.h) / L;
+  }
+  return s.top / 1000 + CLEARANCE * r * k;
+}
+
+/** The height a ring of radius r rests at over (x, z), on the highest walkable top at or below yMax. */
+function restingHeight(w: World, x: number, z: number, yMax: number, r: number): number {
+  const s = surfaceAt(w, Math.round(x * 1000), Math.round(z * 1000), Math.floor(yMax * 1000), 0, true);
+  return s.top / 1000 + r * restHeightFactor(s.ramp);
+}
+
+/**
+ * Can ring `i`'s resting place be reached from the ring before it (`prev`) within the bend limit?
+ * With no hanging ring before it (`axis` null), yes. Otherwise a resting place must exist exactly one
+ * spacing (`rest`) from `prev`, at the resting height of its own place (the surface may slope or step
+ * there), clear of solids, whose segment turns by at most 30° from `axis` (the direction of the
+ * segment before, unit). `near` is where to look first (the ring's own place).
+ */
+export function restReachable(w: World, prev: Vec3, axis: Vec3 | null, r: number, rest: number, near: Vec3): Vec3 | null {
+  if (!axis) return near;
+  return onCircle(prev, rest, (x, z, yMax) => restingHeight(w, x, z, yMax, r), near, axis, REST_PUSH * r, w);
+}
+
+/**
+ * Is ring i of `pos` (world metres; ring 0 the head, which counts as resting) supported, reading the
+ * rings as placed (B5 definition, as clarified)? `hanging` holds the readings of rings 0…i − 1.
+ * Returns its resting height, or null when it hangs. Shared with the tests.
+ */
+export function supportedAt(w: World, pos: Vec3[], r: number[], hanging: boolean[], i: number, rest: number): number | null {
+  const restY = supportOf(w, pos[i], r[i]);
+  if (restY === null) return null;
+  const axis = i >= 2 && hanging[i - 1] ? unit(sub(pos[i - 1], pos[i - 2])) : null;
+  return restReachable(w, pos[i - 1], axis, r[i], rest, pos[i]) ? restY : null;
 }
 
 /**
@@ -296,10 +348,11 @@ export function supportBody(st: SupportState, pts: Vec3[], radii: number[], spac
     const prevHangs = hanging[i - 1];
     const axis = i >= 2 ? unit(sub(prev, pos[i - 2])) : null;
 
-    // 1. Resting, if there is a surface for it.
+    // 1. Resting, if there is a surface in range and its resting place there is reachable within the
+    //    bend limit from the ring before (B5 as clarified); otherwise it hangs and drapes (2).
     let placed: Vec3 | null = null;
     const restY = supportOf(w, q, ri);
-    if (restY !== null) {
+    if (restY !== null && restReachable(w, prev, prevHangs ? axis : null, ri, rest, q)) {
       if (!st.supported[i]) st.settle[i] = Math.max(0, q.y - restY); // just became supported
       if (st.settle[i] > 0) {
         st.vy[i] = Math.min(st.vy[i], 0) - BODY_GRAVITY * h;
@@ -308,9 +361,11 @@ export function supportBody(st: SupportState, pts: Vec3[], radii: number[], spac
       const y = restY + st.settle[i];
       if (!prevHangs) placed = { x: q.x, y, z: q.z };
       else {
-        placed = onCircle(prev, rest, y, q, prevHangs && axis ? axis : null);
-        // Not reachable from the hanging ring before it: move that ring instead (it hangs between
-        // its own predecessor and this resting ring, one spacing from each, bends ≤ 30°).
+        const settle = st.settle[i];
+        placed = onCircle(prev, rest, (x, z, yMax) => restingHeight(w, x, z, yMax, ri) + settle, q, prevHangs && axis ? axis : null, REST_PUSH * ri, w);
+        // No such place on the circle (the surface slopes or steps there): move the hanging ring
+        // before it instead (between its own predecessor and this ring, one spacing from each,
+        // bends ≤ 30°).
         if (!placed && i >= 2) {
           const want = { x: q.x, y, z: q.z };
           const mid = rehang(pos, r, hanging, i - 1, want, rest, w);
@@ -321,7 +376,7 @@ export function supportBody(st: SupportState, pts: Vec3[], radii: number[], spac
         }
       }
       if (placed) {
-        pushOutBody(placed, 0.92 * ri, w);
+        pushOutBody(placed, REST_PUSH * ri, w);
         const now = supportOf(w, placed, ri);
         // It must still read as resting where it ended up, at its resting height (or settling),
         // and, after a hanging ring, still exactly one spacing from it.
@@ -339,21 +394,39 @@ export function supportBody(st: SupportState, pts: Vec3[], radii: number[], spac
       for (let it = 0; it < 6; it++) {
         let d = unit(sub(p, prev));
         if (prevHangs && axis) d = clampCone(d, axis, MAX_BEND);
+        d = drape(d, prev, prevHangs ? axis : null, rest, ri, w);
         p = { x: prev.x + d.x * rest, y: prev.y + d.y * rest, z: prev.z + d.z * rest };
         if (!pushOutBody(p, ri, w)) break;
       }
       // Exact spacing and bend last.
       let d = unit(sub(p, prev));
       if (prevHangs && axis) d = clampCone(d, axis, MAX_BEND);
+      d = drape(d, prev, prevHangs ? axis : null, rest, ri, w);
       p = { x: prev.x + d.x * rest, y: prev.y + d.y * rest, z: prev.z + d.z * rest };
+      // Still too close to a solid (wrapping round an edge): the nearest direction within the bend
+      // limit that is clear of it.
+      if (pushOutBody({ ...p }, CLEARANCE * ri, w)) {
+        const c = clearDirection(d, prev, prevHangs ? axis : null, rest, CLEARANCE * ri, w);
+        if (c) p = { x: prev.x + c.x * rest, y: prev.y + c.y * rest, z: prev.z + c.z * rest };
+        else if (prevHangs && i >= 2) {
+          // None within the bend limit: the hanging ring before it was placed too tight against the
+          // edge. Move that ring (one spacing from its own predecessor, within its bend limit,
+          // clear) to the nearest place from which this one can clear the edge.
+          const back = loosen(pos, r, hanging, i, d, rest, w);
+          if (back) {
+            pos[i - 1] = back.prev;
+            p = back.p;
+          }
+        }
+      }
       placed = p;
       // Its vertical speed: what gravity managed against the body's pull.
       st.vy[i] = Math.min(0, h > 0 ? (p.y - before.y) / h : 0);
     } else st.vy[i] = st.settle[i] > 0 ? st.vy[i] : 0;
 
     pos[i] = placed;
-    // Read where it ended up, as the tests do.
-    const reading = supportOf(w, placed, ri);
+    // Read where it ended up, as the tests do (in range and reachable within the bend limit).
+    const reading = supportedAt(w, pos, r, hanging, i, rest);
     hanging[i] = reading === null;
     st.supported[i] = !hanging[i];
     if (hangs && !hanging[i]) {
@@ -376,17 +449,123 @@ export function supportBody(st: SupportState, pts: Vec3[], radii: number[], spac
 }
 
 /**
- * A point exactly `rest` from `prev`, at height `y`, nearest horizontally to `toward`, and (when
- * `axis` is given) within 30° of it from `prev`. Null when there is none.
+ * How far a hanging stretch heading down at `down` radians below level must still drop before it is
+ * level, turning 30° per ring (one spacing `rest` each): Σ rest × sin(down − 30° k), k ≥ 1.
  */
-function onCircle(prev: Vec3, rest: number, y: number, toward: Vec3, axis: Vec3 | null): Vec3 | null {
-  const dy = y - prev.y;
-  if (Math.abs(dy) > rest) return null;
-  const rho = Math.sqrt(rest * rest - dy * dy);
+function levelOutDrop(down: number, rest: number): number {
+  let sum = 0;
+  for (let a = down - MAX_BEND; a > 1e-9; a -= MAX_BEND) sum += rest * Math.sin(a);
+  return sum;
+}
+
+/**
+ * Drapes a hanging ring: the direction `d` (unit, from `prev`), raised toward level just enough that
+ * the rings after it can still level out, turning at most 30° each, before reaching the surface
+ * below; never more than 30° from `axis` (the segment before, when that ring hangs). A body hanging
+ * down a drop so curves onto the surface below instead of running into it (B5 c, d).
+ */
+function drape(d: Vec3, prev: Vec3, axis: Vec3 | null, rest: number, r: number, w: World): Vec3 {
+  const hl = Math.hypot(d.x, d.z);
+  // Horizontal heading: the ring's own, or (straight down) the segment before's, or any.
+  const hx = hl > 1e-6 ? d.x / hl : axis && Math.hypot(axis.x, axis.z) > 1e-6 ? axis.x / Math.hypot(axis.x, axis.z) : 1;
+  const hz = hl > 1e-6 ? d.z / hl : axis && Math.hypot(axis.x, axis.z) > 1e-6 ? axis.z / Math.hypot(axis.x, axis.z) : 0;
+  const ok = (e: Vec3) => {
+    const p = { x: prev.x + e.x * rest, y: prev.y + e.y * rest, z: prev.z + e.z * rest };
+    const low = hangLow(w, p.x, p.z, p.y, r); // lowest it may be
+    const down = Math.asin(Math.max(-1, Math.min(1, -e.y)));
+    return p.y - low >= levelOutDrop(down, rest) - 1e-9;
+  };
+  if (d.y >= 0 || ok(d)) return d;
+  const start = Math.asin(Math.max(-1, Math.min(1, d.y))); // negative: below level
+  for (let e = start; e <= 1e-9; e += MAX_BEND / 30) {
+    let c = { x: hx * Math.cos(e), y: Math.sin(e), z: hz * Math.cos(e) };
+    if (axis) c = clampCone(c, axis, MAX_BEND);
+    if (ok(c)) return c;
+  }
+  // Cannot level out in time from here: turn up as far as the bend limit allows.
+  const up = { x: hx * Math.cos(0), y: 0, z: hz * Math.cos(0) };
+  return axis ? clampCone(up, axis, MAX_BEND) : up;
+}
+
+/**
+ * Re-places hanging ring i − 1 so that ring i (wanting direction `d`) can be placed clear of every
+ * solid within the bend limit. Ring i − 1 stays one spacing from ring i − 2, within 30° of the segment
+ * before when ring i − 2 hangs, clear of solids and hanging. The nearest such place is taken.
+ */
+function loosen(pos: Vec3[], r: number[], hanging: boolean[], i: number, d: Vec3, rest: number, w: World): { prev: Vec3; p: Vec3 } | null {
+  const a = pos[i - 2];
+  const now = unit(sub(pos[i - 1], a));
+  const axis = i >= 3 && hanging[i - 2] ? unit(sub(a, pos[i - 3])) : null;
+  const t0 = Math.abs(now.y) < 0.9 ? { x: 0, y: 1, z: 0 } : { x: 1, y: 0, z: 0 };
+  const dot = now.x * t0.x + now.y * t0.y + now.z * t0.z;
+  const e1 = unit({ x: t0.x - now.x * dot, y: t0.y - now.y * dot, z: t0.z - now.z * dot });
+  const e2 = { x: now.y * e1.z - now.z * e1.y, y: now.z * e1.x - now.x * e1.z, z: now.x * e1.y - now.y * e1.x };
+  const cosMax = Math.cos(MAX_BEND) - 1e-9;
+  for (let k = 1; k <= 9; k++) {
+    const th = (k * Math.PI) / 18; // 10° rings outward from where it is, up to 90°
+    for (let b = 0; b < 12; b++) {
+      const ph = (b * Math.PI) / 6;
+      const c = {
+        x: now.x * Math.cos(th) + Math.sin(th) * (Math.cos(ph) * e1.x + Math.sin(ph) * e2.x),
+        y: now.y * Math.cos(th) + Math.sin(th) * (Math.cos(ph) * e1.y + Math.sin(ph) * e2.y),
+        z: now.z * Math.cos(th) + Math.sin(th) * (Math.cos(ph) * e1.z + Math.sin(ph) * e2.z),
+      };
+      if (axis && c.x * axis.x + c.y * axis.y + c.z * axis.z < cosMax) continue;
+      const q = { x: a.x + c.x * rest, y: a.y + c.y * rest, z: a.z + c.z * rest };
+      if (pushOutBody({ ...q }, CLEARANCE * r[i - 1], w)) continue;
+      if (supportOf(w, q, r[i - 1]) !== null && restReachable(w, a, axis, r[i - 1], rest, q)) continue; // must still hang
+      const cd = clearDirection(d, q, c, rest, CLEARANCE * r[i], w);
+      if (cd) return { prev: q, p: { x: q.x + cd.x * rest, y: q.y + cd.y * rest, z: q.z + cd.z * rest } };
+    }
+  }
+  return null;
+}
+
+/**
+ * The direction nearest `d` (unit) from `prev`, within 30° of `axis` when given (else any), whose
+ * point one spacing away keeps `clear` from every solid; null when none of the directions tried does.
+ */
+function clearDirection(d: Vec3, prev: Vec3, axis: Vec3 | null, rest: number, clear: number, w: World): Vec3 | null {
+  const centre = axis ?? d;
+  const spread = axis ? MAX_BEND * 0.999 : Math.PI;
+  const t0 = Math.abs(centre.y) < 0.9 ? { x: 0, y: 1, z: 0 } : { x: 1, y: 0, z: 0 };
+  const dot = centre.x * t0.x + centre.y * t0.y + centre.z * t0.z;
+  const e1 = unit({ x: t0.x - centre.x * dot, y: t0.y - centre.y * dot, z: t0.z - centre.z * dot });
+  const e2 = { x: centre.y * e1.z - centre.z * e1.y, y: centre.z * e1.x - centre.x * e1.z, z: centre.x * e1.y - centre.y * e1.x };
+  let best: Vec3 | null = null;
+  let bestDot = -Infinity;
+  for (let a = 1; a <= 12; a++) {
+    const th = (spread * a) / 12;
+    for (let b = 0; b < 32; b++) {
+      const ph = (b * Math.PI) / 16;
+      const c = {
+        x: centre.x * Math.cos(th) + Math.sin(th) * (Math.cos(ph) * e1.x + Math.sin(ph) * e2.x),
+        y: centre.y * Math.cos(th) + Math.sin(th) * (Math.cos(ph) * e1.y + Math.sin(ph) * e2.y),
+        z: centre.z * Math.cos(th) + Math.sin(th) * (Math.cos(ph) * e1.z + Math.sin(ph) * e2.z),
+      };
+      const k = c.x * d.x + c.y * d.y + c.z * d.z;
+      if (k <= bestDot) continue;
+      if (pushOutBody({ x: prev.x + c.x * rest, y: prev.y + c.y * rest, z: prev.z + c.z * rest }, clear, w)) continue;
+      best = c;
+      bestDot = k;
+    }
+  }
+  return best;
+}
+
+/**
+ * A point exactly `rest` from `prev`, at the height `yAt` gives for its own place (its resting height
+ * there; the surface may slope), nearest horizontally to `toward`, and (when `axis` is given) within
+ * 30° of it from `prev`. `y` is a first guess at that height. Null when there is none.
+ */
+function onCircle(prev: Vec3, rest: number, yAt: (x: number, z: number, yMax: number) => number, toward: Vec3, axis: Vec3 | null, clear: number, w: World): Vec3 | null {
   const ok = (p: Vec3) => {
-    if (!axis) return true;
-    const d = unit(sub(p, prev));
-    return d.x * axis.x + d.y * axis.y + d.z * axis.z >= Math.cos(MAX_BEND) - 1e-9;
+    if (axis) {
+      const d = unit(sub(p, prev));
+      if (d.x * axis.x + d.y * axis.y + d.z * axis.z < Math.cos(MAX_BEND) - 1e-9) return false;
+    }
+    // Clear of every solid (a resting ring keeps 0.92 r).
+    return !pushOutBody({ ...p }, clear, w);
   };
   const hx = toward.x - prev.x;
   const hz = toward.z - prev.z;
@@ -395,8 +574,56 @@ function onCircle(prev: Vec3, rest: number, y: number, toward: Vec3, axis: Vec3 
   for (let k = 0; k <= 32; k++) {
     for (const sgn of k === 0 ? [1] : [1, -1]) {
       const a = base + (sgn * k * Math.PI) / 32;
-      const p = { x: prev.x + rho * Math.cos(a), y, z: prev.z + rho * Math.sin(a) };
-      if (ok(p)) return p;
+      // The height depends on the place and the place on the height: find where they agree, by a
+      // scan over the height (from level outward, up and down) and bisection, whatever the guess.
+      const at = (dy: number): Vec3 => {
+        const rho = Math.sqrt(Math.max(0, rest * rest - dy * dy));
+        return { x: prev.x + rho * Math.cos(a), y: prev.y + dy, z: prev.z + rho * Math.sin(a) };
+      };
+      const f = (dy: number) => {
+        const q = at(dy);
+        return yAt(q.x, q.z, q.y + SUPPORT_REACH) - q.y;
+      };
+      // The heights this direction may take: within 30° of the axis (all, with no axis).
+      let dyLo = -rest;
+      let dyHi = rest;
+      if (axis) {
+        const H = axis.x * Math.cos(a) + axis.z * Math.sin(a);
+        const m = Math.hypot(H, axis.y);
+        if (m < Math.cos(MAX_BEND)) continue; // no elevation of this heading is within 30°
+        const phi = Math.atan2(axis.y, H);
+        const del = Math.acos(Math.min(1, Math.cos(MAX_BEND) / m));
+        dyLo = rest * Math.sin(Math.max(-Math.PI / 2, phi - del));
+        dyHi = rest * Math.sin(Math.min(Math.PI / 2, phi + del));
+      }
+      let p: Vec3 | null = null;
+      const N = 8;
+      let lo = dyLo;
+      let flo = f(lo);
+      for (let k2 = 1; k2 <= N && !p; k2++) {
+        const hi = dyLo + ((dyHi - dyLo) * k2) / N;
+        const fhi = f(hi);
+        if (flo === 0) p = at(lo);
+        else if ((flo < 0) !== (fhi < 0)) {
+          let a0 = lo;
+          let a1 = hi;
+          let f0 = flo;
+          for (let it = 0; it < 30; it++) {
+            const m = (a0 + a1) / 2;
+            const fm = f(m);
+            if ((fm < 0) === (f0 < 0)) {
+              a0 = m;
+              f0 = fm;
+            } else a1 = m;
+          }
+          const c = at(a1);
+          // A true resting place, not a jump in the surface (heights are whole millimetres).
+          if (Math.abs(yAt(c.x, c.z, c.y + SUPPORT_REACH) - c.y) < 1e-3) p = c;
+        }
+        lo = hi;
+        flo = fhi;
+      }
+      if (p && ok(p)) return p;
     }
   }
   return null;

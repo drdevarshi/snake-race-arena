@@ -16,7 +16,7 @@ import { surfaceAt } from "../world3d/ground";
 import { MODE } from "../world3d/movement";
 import { SANDBOX_V2 } from "../world3d/world";
 import { radiusProfile, samplePathInto, v3, type Vec3 } from "./bodyPath";
-import { createSupportState, MAX_BEND, pushOutBody, SETTLE_TIME, supportBody, supportOf, walkableTopBelow } from "./bodySupport";
+import { createSupportState, MAX_BEND, pushOutBody, restReachable, SETTLE_TIME, supportBody, supportedAt, supportOf, walkableTopBelow } from "./bodySupport";
 import { BODY_LENGTH, MAX_RADIUS } from "./dragonBuild";
 import { createFollowState, followStep } from "./follow";
 
@@ -32,6 +32,13 @@ type Report = {
   modes: Set<number>;
   hanging: number; // most rings hanging at once
   maxHangDrop: number; // how far below its supported neighbour a hanging ring got (m)
+  /** Ring-frames in support range whose resting place was out of reach within 30° (they hang). */
+  unreachable: number;
+  /** Time spent placing the body (ms): total and the slowest frame. */
+  msTotal: number;
+  msMax: number;
+  /** Frames over 8 ms. */
+  slow: number[];
   /** Every B5 limit broken: how many ring-frames, the worst value and where it first happened. */
   violations: Record<string, { count: number; worst: number; limit: number; first: string }>;
   final: { pts: Vec3[]; supported: boolean[]; r: number[] };
@@ -49,7 +56,7 @@ function run(size: 12 | 20, setup: Setup, script: Script, seconds: number): Repo
   const radii = Array.from({ length: RINGS }, (_, i) => MAX_RADIUS * radiusProfile(i / (RINGS - 1)));
   const pts = Array.from({ length: RINGS }, () => v3());
   const since = new Array(RINGS).fill(-1); // seconds supported (by the test's own reading), or −1
-  const report: Report = { frames: 0, modes: new Set(), hanging: 0, maxHangDrop: 0, violations: {}, final: { pts, supported: [], r: [] } };
+  const report: Report = { frames: 0, modes: new Set(), hanging: 0, maxHangDrop: 0, unreachable: 0, msTotal: 0, msMax: 0, slow: [], violations: {}, final: { pts, supported: [], r: [] } };
   const frames = Math.round(seconds / FRAME);
   const record = (what: string, value: number, limit: number, f: number, i: number, _unused?: number) => {
     if (value <= limit) return;
@@ -69,7 +76,12 @@ function run(size: 12 | 20, setup: Setup, script: Script, seconds: number): Repo
     const yaw = ((p.yaw + dyaw * alpha) * 2 * Math.PI) / 65536;
     followStep(follow, { x: lerp(p.x, c.x) / 1000 / scale, y: lerp(p.y, c.y) / 1000 / scale, z: lerp(p.z, c.z) / 1000 / scale, yaw, reset: 0 }, BODY_LENGTH);
     samplePathInto(follow.path, pts, spacing);
+    const t0 = performance.now();
     supportBody(support, pts, radii, spacing, scale, FRAME, { world: W, mode: c.mode, headRadius: HEAD_RADIUS[size] / 1000 }, follow.path);
+    const ms = performance.now() - t0;
+    report.msTotal += ms;
+    if (f >= 25) report.msMax = Math.max(report.msMax, ms); // after the first half second (compiling)
+    if (ms > 8) report.slow.push(f);
     report.frames++;
     report.modes.add(c.mode);
     if (c.mode === MODE.air) {
@@ -82,10 +94,16 @@ function run(size: 12 | 20, setup: Setup, script: Script, seconds: number): Repo
     const rest = spacing * scale;
     let hanging = 0;
     const supported: boolean[] = [true];
+    const hangs: boolean[] = [false];
     for (let i = 1; i < RINGS; i++) {
       const q = world[i];
-      const top = supportOf(W, q, r[i]) === null ? null : walkableTopBelow(W, q.x, q.z, q.y);
+      // Supported (B5, as clarified 30 Nov): a walkable top within 0.5 m below it, and its resting
+      // place there reachable within the 30° bend limit from the ring before it.
+      const inRange = supportOf(W, q, r[i]) !== null;
+      const top = supportedAt(W, world, r, hangs, i, rest) === null ? null : walkableTopBelow(W, q.x, q.z, q.y);
       supported[i] = top !== null;
+      hangs[i] = !supported[i];
+      if (inRange && !supported[i]) report.unreachable++;
       // (a, b) resting at surface + r (within 10% of r), once settled.
       if (top !== null) {
         since[i] = since[i] < 0 ? 0 : since[i] + FRAME;
@@ -187,19 +205,27 @@ describe.each([12, 20] as const)("B5 body support, %i m dragon", (size) => {
     expect(rep.final.supported.every(Boolean)).toBe(true);
   });
 
-  it("walking off the deck's far edge: the body follows over the edge and comes to rest below", () => {
+  // The two drops of the approved B5 clarification (30 Nov): rings within 0.5 m of the surface below
+  // whose resting place cannot be reached within the 30° bend limit hang and drape (they are not
+  // forced down); every other rule holds on every ring and frame, with no exemptions.
+  it("walking off the deck's far edge: the body drapes over the edge and comes to rest below", () => {
     const rep = run(size, onGround(size, 0, -45, NORTH, 100), () => ({ throttle: 8 }), 10);
     expectWithin(rep);
     expect(rep.modes.has(MODE.falling)).toBe(true);
     expect(rep.hanging).toBeGreaterThan(5);
+    expect(rep.unreachable).toBeGreaterThan(0); // the clarification was exercised
     expect(rep.final.supported.every(Boolean)).toBe(true);
+    console.log(`B5 timing: ${size} m deck edge: body placement ${(rep.msTotal / rep.frames).toFixed(2)} ms per frame on average, slowest after the first 0.5 s ${rep.msMax.toFixed(1)} ms; frames over 8 ms: ${rep.slow.join(", ") || "none"}`);
   });
 
-  it("walking off Ramp B's 15 m drop", () => {
+  it("walking off Ramp B's 15 m drop: the body drapes over the crest and comes to rest below", () => {
     const rep = run(size, onGround(size, 101, -100, NORTH, 100), () => ({ throttle: 8 }), 10);
     expectWithin(rep);
     expect(rep.modes.has(MODE.falling)).toBe(true);
     expect(rep.hanging).toBeGreaterThan(5);
+    expect(rep.unreachable).toBeGreaterThan(0);
+    expect(rep.final.supported.every(Boolean)).toBe(true);
+    console.log(`B5 timing: ${size} m Ramp B drop: body placement ${(rep.msTotal / rep.frames).toFixed(2)} ms per frame on average, slowest after the first 0.5 s ${rep.msMax.toFixed(1)} ms; frames over 8 ms: ${rep.slow.join(", ") || "none"}`);
   });
 
   it("(e) standing on a pillar top narrower than the dragon: rings past the edge hang down its side", () => {
@@ -226,6 +252,35 @@ describe.each([12, 20] as const)("B5 body support, %i m dragon", (size) => {
 
 afterAll(() => {
   console.log(["B5 violations:", ...(GAPS.length ? GAPS : ["none"])].join("\n  "));
+});
+
+describe("B5 support definition (approved clarification, 30 Nov)", () => {
+  const rest = 0.1;
+  const down = { x: 0, y: -1, z: 0 };
+  const level = { x: 0, y: 0, z: 1 };
+  it("a ring after a resting ring (or the head) can always rest where it is", () => {
+    expect(restReachable(W, { x: 150, y: 0.05, z: 150 }, null, 0.05, rest, { x: 150, y: 0.3, z: 150.1 })).not.toBeNull();
+  });
+  it("hanging straight down 0.3 m above the floor: in support range, but its resting place is out of reach within 30°", () => {
+    const prev = { x: 150, y: 0.05 + 0.3, z: 150 };
+    const q = { x: 150, y: prev.y - rest, z: 150 };
+    expect(supportOf(W, q, 0.05)).not.toBeNull(); // within the 0.5 m detection range
+    expect(restReachable(W, prev, down, 0.05, rest, q)).toBeNull(); // would need a 90° turn
+  });
+  it("running level just above the floor: reachable, and the place found is one spacing away, within 30°, at resting height", () => {
+    const prev = { x: 150, y: 0.07, z: 150 };
+    const p = restReachable(W, prev, level, 0.05, rest, { x: 150, y: 0.07, z: 150.1 });
+    expect(p).not.toBeNull();
+    const d = sub(p!, prev);
+    expect(Math.hypot(d.x, d.y, d.z)).toBeCloseTo(rest, 6);
+    expect(Math.acos(d.z / rest)).toBeLessThanOrEqual(MAX_BEND + 1e-9);
+    expect(p!.y).toBeCloseTo(0.05, 3);
+  });
+  it("heading down at 60° 0.08 m above its resting height: reachable by turning 30°", () => {
+    const prev = { x: 150, y: 0.05 + 0.08, z: 150 };
+    const axis = { x: 0, y: -Math.sin(Math.PI / 3), z: Math.cos(Math.PI / 3) };
+    expect(restReachable(W, prev, axis, 0.05, rest, { x: 150, y: 0.05, z: 150.06 })).not.toBeNull();
+  });
 });
 
 describe("B5 (f): body placement never changes gameplay", () => {
