@@ -60,7 +60,7 @@ export function runOne(i: number) {
     const cls = checker.lastAirClass();
     if (cls !== null && firstOf[cls] === undefined) firstOf[cls] = t;
   }
-  return { failures, size, log: { version: 2 as const, world: "sandbox-v2" as const, size, ticks: TICKS, changes }, judged: checker.judged(), reversals: checker.reversalWindows(), m2aPush: checker.m2aPushTicks(), airTicks: checker.airTicks(), edgeReverse: checker.edgeReverseTicks(), identical: checker.identicalTicks(), pushOut: checker.maxPushOut(), classes: checker.airClasses(), takeOff: checker.takeOffTicks(), takeOffVertical: checker.takeOffVertical(), causes: checker.exceptionCauses(), exceptionDy: checker.maxExceptionDy(), firstOf, stuck: checker.stuckWindows(), firstStuck, otherCount };
+  return { failures, size, log: { version: 2 as const, world: "sandbox-v2" as const, size, ticks: TICKS, changes }, judged: checker.judged(), reversals: checker.reversalWindows(), multiPhase: checker.multiPhaseWindows(), m2aPush: checker.m2aPushTicks(), airTicks: checker.airTicks(), edgeReverse: checker.edgeReverseTicks(), identical: checker.identicalTicks(), pushOut: checker.maxPushOut(), classes: checker.airClasses(), takeOff: checker.takeOffTicks(), takeOffVertical: checker.takeOffVertical(), causes: checker.exceptionCauses(), exceptionDy: checker.maxExceptionDy(), firstOf, stuck: checker.stuckWindows(), firstStuck, otherCount };
 }
 
 function report(i: number, res: ReturnType<typeof runOne>): string {
@@ -88,6 +88,7 @@ describe("M2b stress (B4, B7, B8)", () => {
       let edgeReverse = 0;
       let identical = 0;
       let reversals = 0;
+      let multiPhase = 0;
       let pushOut = 0;
       let takeOff = 0;
       let takeOffVertical = 0;
@@ -109,6 +110,7 @@ describe("M2b stress (B4, B7, B8)", () => {
         edgeReverse += res.edgeReverse;
         identical += res.identical;
         reversals += res.reversals;
+        multiPhase += res.multiPhase;
         pushOut = Math.max(pushOut, res.pushOut);
         takeOff += res.takeOff;
         takeOffVertical += res.takeOffVertical;
@@ -135,7 +137,7 @@ describe("M2b stress (B4, B7, B8)", () => {
         }
       }
       if (failed.length) console.log(failed.join("\n\n"));
-      console.log(`stress: ${judged.toLocaleString("en")} one-second windows judged for "never stuck", ${reversals.toLocaleString("en")} of them with a reversal (forwards ↔ backing up)`);
+      console.log(`stress: ${judged.toLocaleString("en")} one-second windows judged for "never stuck", ${reversals.toLocaleString("en")} of them with a reversal (forwards ↔ backing up), ${multiPhase.toLocaleString("en")} of them split into movement phases at a turn the input drove (C3)`);
       // Every Air tick in exactly one class; the classes add up to all Air ticks.
       const total = AIR_CLASSES.reduce((a, c) => a + classes[c], 0);
       console.log(`stress: ${airTicks.toLocaleString("en")} Air ticks (${takeOff.toLocaleString("en")} of them take-off ticks), in mutually exclusive classes:`);

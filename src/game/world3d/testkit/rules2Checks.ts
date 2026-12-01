@@ -24,7 +24,7 @@ import type { InputFrame } from "../controls";
 import { approach, FLIGHT, stepFlight, type FlightState } from "../flight";
 import { rampWalkable, surfaceAt } from "../ground";
 import { FALL, GROUND, maxFallTicks, MODE } from "../movement";
-import { judgeWindow, WINDOW, type TickSample } from "../stuck";
+import { judgeWindow, newTurnState, turnStep, WINDOW, type TickSample } from "../stuck";
 import { inAnyRamp, rampTopUnder } from "../strict";
 import { cosQ, mulQ, sinQ, wrapAngle } from "../fixed";
 import { groundHeight, type World } from "../world";
@@ -58,9 +58,13 @@ export function rules2Checker(W: World, R: number) {
   let window: TickSample[] = [];
   let judged = 0;
   let reversalWindows = 0;
+  /** Judged windows split into more than one movement phase (C3). */
+  let multiPhaseWindows = 0;
   /** Windows that failed B7, by whether they held a reversal and any contact. */
   const stuckWindows: Record<string, number> = {};
   let lastStuck: string | null = null;
+  /** Where a turn round stands (B7, C3), carried across windows. */
+  const turn = newTurnState();
   /** For the diagnostic above: the last direction of travel, and whether one changed unasked. */
   let lastSpeedSign = 0;
   let uncommandedFlip = false;
@@ -262,10 +266,13 @@ export function rules2Checker(W: World, R: number) {
     } else fallTicks = 0;
 
     // B7 (c): never stuck.
-    if (window.length === 0) window.push({ x: prev.x, y: prev.y, z: prev.z, speed: 0, mode: prev.mode, contact: false });
+    // Each window starts from the last state of the one before (its own speed, and where a turn
+    // round stands), so a turn that began in the previous window is judged whole.
+    if (window.length === 0) window.push({ x: prev.x, y: prev.y, z: prev.z, speed: prev.speed, mode: prev.mode, contact: false, turn: { ...turn } });
     // The direction of travel the input asks for: boost drives forwards whatever the throttle.
     const asked = input.boost ? 1 : Math.sign(input.throttle);
     window.push({ x: s.x, y: s.y, z: s.z, speed: s.speed, mode: s.mode, contact, asked });
+    turnStep(turn, prev.speed, s.speed, asked, s.mode);
     // A change of direction of travel is "asked for" when the input points the new way.
     if (s.speed !== 0) {
       const sg = Math.sign(s.speed);
@@ -276,6 +283,7 @@ export function rules2Checker(W: World, R: number) {
       const res = judgeWindow(window);
       if (res.judged) judged++;
       if (res.judged && res.reversal) reversalWindows++;
+      if (res.judged && res.phases > 1) multiPhaseWindows++;
       if (!res.ok) {
         // Diagnostic only (never an exemption): did the player's own input ask for both directions?
         const commanded = !uncommandedFlip;
@@ -284,10 +292,10 @@ export function rules2Checker(W: World, R: number) {
         lastStuck = cat;
       }
       if (!res.ok) fail(`stuck: moved ${res.measured} mm over ${res.phases} phase${res.phases > 1 ? "s" : ""} (start to end ${Math.round(Math.sqrt(res.displacement2))} mm), needed ${Math.round(res.required10 / 10)} mm (E_free ${res.eFree}, E_contact ${res.eContact}${res.reversal ? ", with a reversal" : ""})`);
-      window = [{ ...window[window.length - 1], speed: 0, contact: false }];
+      window = [{ ...window[window.length - 1], contact: false, turn: { ...turn } }];
       uncommandedFlip = false;
     }
     return out;
   }
-  return { step, judged: () => judged, fallLimit: FALL_LIMIT, m2aPushTicks: () => m2aPushTicks, airTicks: () => airTicks, edgeReverseTicks: () => edgeReverseTicks, identicalTicks: () => identicalTicks, maxPushOut: () => maxPushOut, airClasses: () => ({ ...airClasses }), takeOffTicks: () => takeOffTicks, takeOffVertical: () => takeOffVertical, exceptionCauses: () => ({ ...exceptionCauses }), lastAirClass: () => lastAirClass, maxExceptionDy: () => maxExceptionDy, reversalWindows: () => reversalWindows, stuckWindows: () => ({ ...stuckWindows }), lastStuck: () => lastStuck };
+  return { step, judged: () => judged, fallLimit: FALL_LIMIT, m2aPushTicks: () => m2aPushTicks, airTicks: () => airTicks, edgeReverseTicks: () => edgeReverseTicks, identicalTicks: () => identicalTicks, maxPushOut: () => maxPushOut, airClasses: () => ({ ...airClasses }), takeOffTicks: () => takeOffTicks, takeOffVertical: () => takeOffVertical, exceptionCauses: () => ({ ...exceptionCauses }), lastAirClass: () => lastAirClass, maxExceptionDy: () => maxExceptionDy, reversalWindows: () => reversalWindows, multiPhaseWindows: () => multiPhaseWindows, stuckWindows: () => ({ ...stuckWindows }), lastStuck: () => lastStuck };
 }
