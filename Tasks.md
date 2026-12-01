@@ -60,7 +60,8 @@
 - [x] C2 implemented: supported only when the resting place is reachable within the 30° bend limit (same definition in placement and tests); explicit tests for the deck's far edge and Ramp B's 15 m drop at both sizes; all B5 scenarios pass with no exemptions
 - [x] B7 judge corrected (v3 review): unsigned travel, every eligible window judged, judge unit tests for reversals, wall bouncing, sliding, turning away, circling and brief contact
 - [x] B7 clarification C3 (owner, 1 Dec): reversals measured by movement phases; judge tests for wall collisions never starting a phase, input reversals while held or rocking in a pocket, and the phase boundary; the 10,000-run stress test passes
-- [ ] Owner confirmation of the C3 phase-boundary reading (`Spec.md` §8.6 C3)
+- [x] C3 corrected after the independent review of v5: only a reversal the input drove (every speed change since the input asked to turn round by the speed rules) starts a phase; regression tests for a collision throwing the dragon back while the input already asks for that direction, for the return from it, for a collision stopping it dead, and for turns spanning windows
+- [ ] Owner confirmation of C3 and its implementation, after independent review (`Spec.md` §8.6 C3)
 - [ ] Owner confirmation of the remaining `Spec.md` §8.6 interpretations (items 2, 4–10, 12–13)
 
 ### 3.3 Verification (each must be recorded before M2b is COMPLETED)
@@ -97,9 +98,9 @@ Items F1–F7 are M2a review follow-ups: **pending, not completed**, deferred by
 |---|---|---|
 | Classic engine (`src/game/engine.test.ts`) | 16 | ✅ unchanged since P3 |
 | Dragon Lab and body (`src/game/dragon/*.test.ts`) | 61 | ✅ (includes B5 body support at 12 m and 20 m, with the C2 drop tests) |
-| World engine (`src/game/world3d/*.test.ts`) | 109 | ✅ (includes the M2b 10,000-run v2 stress test with B7 as clarified by C3, and the M2a 10,000-flight stress test) |
+| World engine (`src/game/world3d/*.test.ts`) | 114 | ✅ (includes the M2b 10,000-run v2 stress test with B7 as clarified by C3, and the M2a 10,000-flight stress test) |
 | Flight session, controls and camera (`src/game/flight/*.test.ts`) | 22 | ✅ (includes B11 camera over all 10,000 seeded stress runs) |
-| **Total** | **208** | all pass locally (1 Dec); CI not run |
+| **Total** | **213** | all pass locally (1 Dec); CI not run |
 
 ## 6. Manual device testing status
 
