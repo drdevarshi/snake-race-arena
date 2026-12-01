@@ -55,7 +55,10 @@
 - [x] Tests B1–B12, including the per-tick transition rules (B4), body support while moving and support definitions (B5), the seeded, reproducible 10,000-run mixed stress test with per-tick contact accounting and a unit-tested stuck checker (B7), the derived maximum fall time with uphill, flat and downhill edge cases (B8), and the preserved M2a version 1 regression suite
 - [x] Typecheck, tests, build; patch with SHA-256; PR description
 - [x] Corrections after the independent review (B2, B4, B5, B7, B11): exemptions removed, every rule checked on every tick, ring and frame, camera checked against the real view frustum
-- [ ] Owner decisions on `Spec.md` §8.6 items 1–13 (interpretations, decisions needed in items 1 and 11)
+- [x] Owner decisions on B2 vs B4 (a) and on B5 support: approved clarifications C1 and C2 (30 Nov), recorded in `Spec.md` §8.6 without changing the original criteria text
+- [x] C1 implemented: every Air tick in one of six mutually exclusive classes (adding up to all Air ticks); the M2a vertical-collision exception counted and attributed separately; B4 (a) in full on ramps, Ground, Falling and landing
+- [x] C2 implemented: supported only when the resting place is reachable within the 30° bend limit (same definition in placement and tests); explicit tests for the deck's far edge and Ramp B's 15 m drop at both sizes; all B5 scenarios pass with no exemptions
+- [ ] Owner confirmation of the remaining `Spec.md` §8.6 interpretations (items 2–10, 12–13)
 
 ### 3.3 Verification (each must be recorded before M2b is COMPLETED)
 - [ ] CI green on the PR
