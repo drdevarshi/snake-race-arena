@@ -4,15 +4,21 @@
  * Runs after the body rings have been laid along the head's trail, in Ground and Falling modes
  * (in Air the body follows the flight path exactly as in M2a). Works in world metres.
  *
- * - A ring is **supported** when a walkable top (floor, hill, ramp, deck top, pillar top) lies
- *   directly beneath its centre, below the centre, with a gap of at most 0.5 m between the ring's
- *   bottom and that top. A supported ring rests on it at its own thickness (centre = top + r). A ring
- *   that has just become supported settles onto it within 0.5 s.
- * - **Unsupported** rings hang from their neighbours under a visual gravity of 10 m/s², as a chain:
- *   spacing is kept, neighbouring segments bend by at most 30°, and every ring is kept outside the
- *   solids (pillars, deck, ramps and the bank) and above the ground.
- * - The resulting shape is written back into the body's trail, so the next frame starts from what was
- *   shown and nothing jumps sideways when a ring changes between hanging and resting.
+ * Definitions (Spec §8.4, B5): a ring is **supported** when a walkable top lies directly beneath its
+ * centre, at or below the centre, with at most 0.5 m between the ring's bottom and that top.
+ *
+ * The rings are placed one by one from the head outwards, so every limit holds by construction:
+ * - a **supported** ring rests on its surface at its own thickness (a), on the trail. A ring that has
+ *   just become supported drops onto it under gravity, within 0.5 s (b);
+ * - a **hanging** ring is placed exactly one spacing from the ring before it, in the direction of its
+ *   place on the trail sagging under a visual gravity of 10 m/s², and turned by no more than 30° from
+ *   the segment before it whenever that ring hangs (c); it is kept clear of every solid and above the
+ *   ground (d);
+ * - a supported ring that follows a hanging one is placed at exactly one spacing from it too, at its
+ *   resting height and within the same 30° (when that is possible; otherwise it hangs this frame).
+ * Which rings rest and which hang is read from where they end up, the same way the tests read it.
+ * The head is authoritative and never moved. The resulting shape is written back into the trail, so
+ * the next frame starts from what was shown.
  *
  * Floating point is fine here: nothing in this file feeds back into the engine.
  */
@@ -22,39 +28,31 @@ import type { HeadPath, Vec3 } from "./bodyPath";
 
 /** Largest gap (m) between a ring's bottom and a walkable top for the ring to count as supported. */
 export const SUPPORT_REACH = 0.5;
-/** Visual gravity for hanging rings (m/s²). */
+/** Visual gravity for hanging and settling rings (m/s²). */
 export const BODY_GRAVITY = 10;
 /** A ring that becomes supported settles within this time (s). */
 export const SETTLE_TIME = 0.5;
 /** Largest bend between neighbouring segments of a hanging stretch (radians). */
 export const MAX_BEND = (30 * Math.PI) / 180;
+/** Hanging rings are kept at least this fraction of their radius clear of solids (B5 d asks 0.9). */
+const CLEARANCE = 0.95;
+/** Resting rings: on a slope they sit this fraction of their radius clear of it (and no closer to a solid). */
+const REST_CLEARANCE = 0.93;
 
-const SUBSTEP = 1 / 120;
-const ITERATIONS = 16;
-const DAMPING = 2; // 1/s, so hanging rings come to rest instead of swinging forever
-
-/** `headRadius`: the head's collision radius in world metres (the engine's HEAD_RADIUS). */
 export type BodyContext = { world: World; mode: number; headRadius: number };
-
-/**
- * Neck: rings closer to the head than NECK × the head's radius ease from the head's height down to
- * their resting height, so the neck meets the head (which the engine may hold higher on a slope)
- * without a kink. Beyond the neck every supported ring rests exactly as B5 (a) says.
- */
-export const NECK = 1.5;
 
 export type SupportState = {
   n: number;
+  /** Was each ring supported (read from its final position) last frame? */
   supported: boolean[];
   /** The gap (m) a ring that has just become supported still has to drop onto its surface. */
   settle: number[];
-  /** How far (m) the neck easing lifted each ring last frame (taken off before judging support). */
-  raise: number[];
-  vel: Vec3[];
+  /** Vertical speed (m/s, ≤ 0) of a hanging or settling ring. */
+  vy: number[];
 };
 
 export function createSupportState(): SupportState {
-  return { n: 0, supported: [], settle: [], raise: [], vel: [] };
+  return { n: 0, supported: [], settle: [], vy: [] };
 }
 
 /** The walkable top (m) directly beneath (x, z) and at or below `yMax`. */
@@ -63,8 +61,21 @@ export function walkableTopBelow(w: World, x: number, z: number, yMax: number): 
 }
 
 /**
+ * How high above a ramp's top a resting ring sits, as a multiple of its radius. On a slope a ring
+ * whose centre is r above the surface (measured straight up) is only r × cos(slope) from it; it is
+ * raised just enough to keep 0.93 r clear of the slope (B5 d asks 0.9 r), which on a 30° ramp is
+ * 1.074 r, inside the 10% that B5 (a) allows.
+ */
+export function restHeightFactor(rp: Ramp | null): number {
+  if (!rp) return 1;
+  const L = rp.z1 - rp.z0;
+  const cos = L / Math.hypot(L, rp.h);
+  return Math.min(1.1, Math.max(1, REST_CLEARANCE / cos));
+}
+
+/**
  * Is a ring of radius r centred at p supported (B5 definition)? Returns the height its centre rests
- * at (the top plus its thickness, slightly more on a ramp: see restHeightFactor), or null.
+ * at (the top plus its thickness, slightly more on a ramp), or null.
  */
 export function supportOf(w: World, p: Vec3, r: number): number | null {
   const s = surfaceAt(w, Math.round(p.x * 1000), Math.round(p.z * 1000), Math.floor(p.y * 1000), 0, true);
@@ -88,18 +99,16 @@ export function pushOutBody(p: Vec3, r: number, w: World): boolean {
     if (d >= pr + r || p.y >= top + r) continue;
     if (p.y <= top) {
       if (d >= pr) {
-        // Beside it: straight out.
         const k = (pr + r - d) / d;
         p.x += dx * k;
         p.z += dz * k;
-      } else if (top + r - p.y < pr + r - d) p.y = top + r; // inside: out the nearer way
+      } else if (top + r - p.y < pr + r - d) p.y = top + r;
       else if (d > 1e-9) {
         p.x += (dx / d) * (pr + r - d);
         p.z += (dz / d) * (pr + r - d);
       } else p.x += pr + r;
       moved = true;
     } else if (d > pr) {
-      // Above the top and beyond its rim: away from the rim.
       const ex = d - pr;
       const ey = p.y - top;
       const e = Math.hypot(ex, ey);
@@ -111,12 +120,10 @@ export function pushOutBody(p: Vec3, r: number, w: World): boolean {
       p.y += ey * k;
       moved = true;
     } else {
-      p.y = top + r; // over the top
+      p.y = top + r;
       moved = true;
     }
   }
-  // The deck and the ramps are convex solids bounded by planes: push out through the face with the
-  // least penetration.
   const b = w.deck;
   moved =
     pushOutOfPlanes(p, r, [
@@ -132,7 +139,6 @@ export function pushOutBody(p: Vec3, r: number, w: World): boolean {
     const h = rp.h / 1000;
     const k = h / L;
     const n = Math.hypot(1, k);
-    // Slope: high end at z0 (rise −1) or at z1 (rise +1).
     const slope: Plane = rp.rise < 0 ? [0, 1 / n, k / n, (h + k * (rp.z0 / 1000)) / n] : [0, 1 / n, -k / n, (h - k * (rp.z1 / 1000)) / n];
     moved =
       pushOutOfPlanes(p, r, [
@@ -155,7 +161,6 @@ export function pushOutBody(p: Vec3, r: number, w: World): boolean {
 type Plane = [number, number, number, number];
 
 function pushOutOfPlanes(p: Vec3, r: number, planes: Plane[]): boolean {
-  // Signed distance outside each face. If the centre is more than r outside any face, no contact.
   let best = -Infinity;
   let bi = -1;
   for (let i = 0; i < planes.length; i++) {
@@ -168,7 +173,6 @@ function pushOutOfPlanes(p: Vec3, r: number, planes: Plane[]): boolean {
     }
   }
   if (best <= 0) {
-    // Centre inside the solid: out through the nearest face.
     const [nx, ny, nz] = planes[bi];
     const push = r - best;
     p.x += nx * push;
@@ -222,16 +226,34 @@ function nearestPoint(p: Vec3, planes: Plane[]): Vec3 {
   return { x, y, z };
 }
 
+const sub = (a: Vec3, b: Vec3): Vec3 => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
+const len = (a: Vec3) => Math.hypot(a.x, a.y, a.z);
+const unit = (a: Vec3): Vec3 => {
+  const l = len(a);
+  return l > 1e-12 ? { x: a.x / l, y: a.y / l, z: a.z / l } : { x: 0, y: -1, z: 0 };
+};
+
 /**
- * How high above a ramp's top a resting ring sits, as a multiple of its radius. On a slope a ring
- * whose centre is r above the surface (measured straight up) is only r × cos(slope) from it; it is
- * raised just enough to keep 0.92 r clear of the slope, and never more than 1.1 r (B5 a and d).
+ * Direction `d` turned toward `axis` so that it is at most `maxAngle` from it (both unit vectors).
  */
-export function restHeightFactor(rp: Ramp | null): number {
-  if (!rp) return 1;
-  const L = rp.z1 - rp.z0;
-  const cos = L / Math.hypot(L, rp.h);
-  return Math.min(1.1, Math.max(1, 0.92 / cos));
+function clampCone(d: Vec3, axis: Vec3, maxAngle: number): Vec3 {
+  const c = d.x * axis.x + d.y * axis.y + d.z * axis.z;
+  if (c >= Math.cos(maxAngle)) return d;
+  // Component of d perpendicular to the axis, as a unit vector.
+  let px = d.x - axis.x * c;
+  let py = d.y - axis.y * c;
+  let pz = d.z - axis.z * c;
+  let pl = Math.hypot(px, py, pz);
+  if (pl < 1e-9) {
+    // Straight back: any perpendicular will do.
+    const t = Math.abs(axis.y) < 0.9 ? { x: 0, y: 1, z: 0 } : { x: 1, y: 0, z: 0 };
+    px = t.x - axis.x * (axis.x * t.x + axis.y * t.y + axis.z * t.z);
+    py = t.y - axis.y * (axis.x * t.x + axis.y * t.y + axis.z * t.z);
+    pz = t.z - axis.z * (axis.x * t.x + axis.y * t.y + axis.z * t.z);
+    pl = Math.hypot(px, py, pz);
+  }
+  const a = maxAngle * 0.999; // a hair inside the limit, against rounding
+  return { x: axis.x * Math.cos(a) + (px / pl) * Math.sin(a), y: axis.y * Math.cos(a) + (py / pl) * Math.sin(a), z: axis.z * Math.cos(a) + (pz / pl) * Math.sin(a) };
 }
 
 /**
@@ -245,150 +267,101 @@ export function supportBody(st: SupportState, pts: Vec3[], radii: number[], spac
     st.n = n;
     st.supported = Array.from({ length: n }, () => false);
     st.settle = Array.from({ length: n }, () => 0);
-    st.raise = Array.from({ length: n }, () => 0);
-    st.vel = Array.from({ length: n }, () => ({ x: 0, y: 0, z: 0 }));
+    st.vy = Array.from({ length: n }, () => 0);
   }
   const w = ctx.world;
   if (ctx.mode === 0) {
     // Air: the body follows the flight path; forget resting and hanging state.
-    for (let i = 0; i < n; i++) {
-      st.supported[i] = false;
-      st.settle[i] = 0;
-      st.raise[i] = 0;
-      st.vel[i].x = st.vel[i].y = st.vel[i].z = 0;
-    }
+    st.supported.fill(false);
+    st.settle.fill(0);
+    st.vy.fill(0);
     return;
   }
   const h = Math.min(Math.max(dt, 0), 0.1);
+  const rest = spacing * scale;
   const pos = pts.map((q) => ({ x: q.x * scale, y: q.y * scale, z: q.z * scale }));
   const r = radii.map((q) => q * scale);
-  const restLen = spacing * scale;
-  const fixed: boolean[] = new Array(n).fill(false);
-  fixed[0] = true; // the head: authoritative
+  const hanging: boolean[] = new Array(n).fill(false); // final reading; the head counts as resting
 
-  // 1. Supported rings rest on their surface. A ring that has just become supported (after hanging)
-  //    drops onto it under the same gravity as the hanging rings beside it, so the body stays in one
-  //    piece; from a 0.5 m gap that takes about 0.35 s. Once there it stays exactly on the surface.
-  const damp = Math.exp(-DAMPING * h);
-  const headY = pos[0].y;
-  const neck = NECK * ctx.headRadius;
-  /** A resting height, eased up toward the head's height within the neck. */
-  const neckUp = (i: number, y: number) => {
-    const along = i * restLen;
-    if (along >= neck || headY <= y) return y;
-    const k = 1 - along / neck;
-    return y + (headY - y) * k * k;
-  };
   for (let i = 1; i < n; i++) {
-    const p = pos[i];
-    p.y -= st.raise[i]; // judge support from where the ring itself is, not the neck's lift
-    st.raise[i] = 0;
-    const rest = supportOf(w, p, r[i]);
-    const v = st.vel[i];
-    if (rest === null) {
-      st.supported[i] = false;
-      st.settle[i] = 0;
-      continue;
-    }
+    const before = pos[i];
+    const prev = pos[i - 1];
+    const ri = r[i];
+    // Where the trail puts this ring, sagging under gravity if it was hanging.
+    const q = { ...before };
     if (!st.supported[i]) {
-      // Just became supported: drop the remaining gap under gravity (kept from frame to frame, so
-      // re-laying the body along the trail does not restart it).
-      st.settle[i] = Math.max(0, p.y - rest);
-      v.x = v.z = 0;
-      v.y = Math.min(v.y, 0);
+      st.vy[i] -= BODY_GRAVITY * h;
+      q.y += st.vy[i] * h;
     }
-    if (st.settle[i] > 0) {
-      v.y = (v.y - BODY_GRAVITY * h) * damp;
-      st.settle[i] = Math.max(0, st.settle[i] + v.y * h);
-    }
-    if (st.settle[i] === 0) v.y = 0;
-    const base = rest + st.settle[i];
-    p.y = neckUp(i, base);
-    st.raise[i] = p.y - base;
-    st.supported[i] = true;
-    fixed[i] = true;
-  }
+    const prevHangs = hanging[i - 1];
+    const axis = i >= 2 ? unit(sub(prev, pos[i - 2])) : null;
 
-  // 2. The body as a chain: hanging rings fall under gravity; resting rings keep their height on the
-  //    surface but can slide along it, so a pulled body drags instead of tearing; the head never
-  //    moves. Spacing is kept everywhere, so the trail rebuilt from the rings keeps its length.
-  if (h > 0) {
-    const steps = Math.max(1, Math.ceil(h / SUBSTEP));
-    const sdt = h / steps;
-    const minSkip = 2 * restLen * Math.cos(MAX_BEND / 2);
-    const wxz = fixed.map((_, i) => (i === 0 ? 0 : 1));
-    const wy = fixed.map((f) => (f ? 0 : 1));
-    const resnap = () => {
-      for (let i = 1; i < n; i++) {
-        if (!fixed[i]) continue;
-        const rest = supportOf(w, pos[i], r[i]);
-        if (rest === null) {
-          // Pulled off its surface (over an edge): it hangs from now on, this very frame.
-          fixed[i] = false;
-          wy[i] = 1;
-          st.supported[i] = false;
-          st.settle[i] = 0;
-          pos[i].y -= st.raise[i];
-          st.raise[i] = 0;
-          st.vel[i].x = st.vel[i].y = st.vel[i].z = 0;
-          continue;
+    // 1. Resting, if there is a surface for it.
+    let placed: Vec3 | null = null;
+    const restY = supportOf(w, q, ri);
+    if (restY !== null) {
+      if (!st.supported[i]) st.settle[i] = Math.max(0, q.y - restY); // just became supported
+      if (st.settle[i] > 0) {
+        st.vy[i] = Math.min(st.vy[i], 0) - BODY_GRAVITY * h;
+        st.settle[i] = Math.max(0, st.settle[i] + st.vy[i] * h);
+      }
+      const y = restY + st.settle[i];
+      if (!prevHangs) placed = { x: q.x, y, z: q.z };
+      else {
+        placed = onCircle(prev, rest, y, q, prevHangs && axis ? axis : null);
+        // Not reachable from the hanging ring before it: move that ring instead (it hangs between
+        // its own predecessor and this resting ring, one spacing from each, bends ≤ 30°).
+        if (!placed && i >= 2) {
+          const want = { x: q.x, y, z: q.z };
+          const mid = rehang(pos, r, hanging, i - 1, want, rest, w);
+          if (mid) {
+            pos[i - 1] = mid;
+            placed = want;
+          }
         }
-        const base = rest + st.settle[i];
-        pos[i].y = neckUp(i, base);
-        st.raise[i] = pos[i].y - base;
       }
-    };
-    for (let k = 0; k < steps; k++) {
-      const before = pos.map((q) => ({ ...q }));
-      const sdamp = Math.exp(-DAMPING * sdt);
-      for (let i = 1; i < n; i++) {
-        if (fixed[i]) continue;
-        const v = st.vel[i];
-        v.y -= BODY_GRAVITY * sdt;
-        // Damping only sideways (so a hanging stretch stops swinging); falling is not slowed, so the
-        // body keeps up with the head, which falls at up to 30 m/s.
-        pos[i].x += v.x * sdamp * sdt;
-        pos[i].y += v.y * sdt;
-        pos[i].z += v.z * sdamp * sdt;
-      }
-      for (let it = 0; it < ITERATIONS; it++) {
-        // Surfaces first (a full r of clearance), then spacing and bending, so the shape constraints
-        // have the last word; what they leave is far less than the 0.1 r margin B5 (d) allows.
-        for (let i = 1; i < n; i++) if (!fixed[i]) pushOutBody(pos[i], r[i], w);
-        resnap();
-        for (let i = 1; i < n; i++) distance(pos[i - 1], pos[i], restLen, wxz[i - 1], wy[i - 1], wxz[i], wy[i], false);
-        for (let i = n - 1; i >= 1; i--) distance(pos[i - 1], pos[i], restLen, wxz[i - 1], wy[i - 1], wxz[i], wy[i], false);
-        for (let i = 1; i < n - 1; i++) if (!fixed[i]) distance(pos[i - 1], pos[i + 1], minSkip, wxz[i - 1], wy[i - 1], wxz[i + 1], wy[i + 1], true);
-        for (let i = n - 2; i >= 1; i--) if (!fixed[i]) distance(pos[i - 1], pos[i + 1], minSkip, wxz[i - 1], wy[i - 1], wxz[i + 1], wy[i + 1], true);
-      }
-      resnap(); // resting rings that slid in the last pass: back onto the surface where they are
-      // Never leave a hanging ring inside a solid (0.9 r, the B5 d limit).
-      for (let i = 1; i < n; i++) if (!fixed[i]) pushOutBody(pos[i], 0.9 * r[i], w);
-      for (let i = 1; i < n; i++) {
-        if (fixed[i]) continue;
-        st.vel[i].x = (pos[i].x - before[i].x) / sdt;
-        st.vel[i].y = (pos[i].y - before[i].y) / sdt;
-        st.vel[i].z = (pos[i].z - before[i].z) / sdt;
+      if (placed) {
+        pushOutBody(placed, 0.92 * ri, w);
+        const now = supportOf(w, placed, ri);
+        // It must still read as resting where it ended up, at its resting height (or settling),
+        // and, after a hanging ring, still exactly one spacing from it.
+        if (now === null || (prevHangs && Math.abs(len(sub(placed, pos[i - 1])) - rest) > 1e-6 * rest)) placed = null;
+        else if (st.settle[i] === 0) placed.y = Math.max(placed.y, now);
       }
     }
-  }
 
-  // A hanging ring that ended the frame over a walkable top within reach is supported (B5): from the
-  // next frame it settles onto it under gravity, unless the body drags it off again.
-  for (let i = 1; i < n; i++) {
-    if (fixed[i]) continue;
-    const rest = supportOf(w, pos[i], r[i]);
-    if (rest === null) continue;
-    st.supported[i] = true;
-    st.settle[i] = Math.max(0, pos[i].y - rest);
-    st.vel[i].x = st.vel[i].z = 0;
-    st.vel[i].y = Math.min(st.vel[i].y, 0);
-    if (st.settle[i] === 0) pos[i].y = rest;
-  }
+    // 2. Otherwise hanging: one spacing from the ring before, toward its sagging place, bent ≤ 30°.
+    let hangs = false;
+    if (!placed) {
+      hangs = true;
+      st.settle[i] = 0;
+      let p = q;
+      for (let it = 0; it < 6; it++) {
+        let d = unit(sub(p, prev));
+        if (prevHangs && axis) d = clampCone(d, axis, MAX_BEND);
+        p = { x: prev.x + d.x * rest, y: prev.y + d.y * rest, z: prev.z + d.z * rest };
+        if (!pushOutBody(p, ri, w)) break;
+      }
+      // Exact spacing and bend last.
+      let d = unit(sub(p, prev));
+      if (prevHangs && axis) d = clampCone(d, axis, MAX_BEND);
+      p = { x: prev.x + d.x * rest, y: prev.y + d.y * rest, z: prev.z + d.z * rest };
+      placed = p;
+      // Its vertical speed: what gravity managed against the body's pull.
+      st.vy[i] = Math.min(0, h > 0 ? (p.y - before.y) / h : 0);
+    } else st.vy[i] = st.settle[i] > 0 ? st.vy[i] : 0;
 
-  // 3. Resting rings never sit inside a solid either (the slither can swing the trail close to one).
-  //    0.92 r: a ring resting on a ramp keeps that much clearance from the slope (restHeightFactor).
-  for (let i = 1; i < n; i++) if (fixed[i]) pushOutBody(pos[i], 0.92 * r[i], w);
+    pos[i] = placed;
+    // Read where it ended up, as the tests do.
+    const reading = supportOf(w, placed, ri);
+    hanging[i] = reading === null;
+    st.supported[i] = !hanging[i];
+    if (hangs && !hanging[i]) {
+      // Came to rest within reach of a surface: it settles from here.
+      st.settle[i] = Math.max(0, placed.y - reading!);
+      st.vy[i] = Math.min(st.vy[i], 0);
+    }
+  }
 
   for (let i = 0; i < n; i++) {
     pts[i].x = pos[i].x / scale;
@@ -403,30 +376,70 @@ export function supportBody(st: SupportState, pts: Vec3[], radii: number[], spac
 }
 
 /**
- * Moves a and b toward distance `rest` (with `minOnly`, only pushes them apart). Each point has a
- * horizontal and a vertical weight (0 = does not move along those axes).
+ * A point exactly `rest` from `prev`, at height `y`, nearest horizontally to `toward`, and (when
+ * `axis` is given) within 30° of it from `prev`. Null when there is none.
  */
-function distance(a: Vec3, b: Vec3, rest: number, waxz: number, way: number, wbxz: number, wby: number, minOnly: boolean): void {
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const dz = b.z - a.z;
-  const d = Math.hypot(dx, dy, dz);
-  if (d < 1e-9) return;
-  if (minOnly && d >= rest) return;
-  const ux = dx / d;
-  const uy = dy / d;
-  const uz = dz / d;
-  const denom = (ux * ux + uz * uz) * (waxz + wbxz) + uy * uy * (way + wby);
-  // When only sideways movement is allowed and the pair is nearly vertical, the correction would be
-  // huge; skip it (other constraints and the next frames resolve it) and never move a ring by more
-  // than a quarter of the spacing at once.
-  if (denom < 0.1) return;
-  const limit = 0.25 * rest;
-  const lambda = Math.max(-limit, Math.min(limit, (d - rest) / denom));
-  a.x += ux * lambda * waxz;
-  a.y += uy * lambda * way;
-  a.z += uz * lambda * waxz;
-  b.x -= ux * lambda * wbxz;
-  b.y -= uy * lambda * wby;
-  b.z -= uz * lambda * wbxz;
+function onCircle(prev: Vec3, rest: number, y: number, toward: Vec3, axis: Vec3 | null): Vec3 | null {
+  const dy = y - prev.y;
+  if (Math.abs(dy) > rest) return null;
+  const rho = Math.sqrt(rest * rest - dy * dy);
+  const ok = (p: Vec3) => {
+    if (!axis) return true;
+    const d = unit(sub(p, prev));
+    return d.x * axis.x + d.y * axis.y + d.z * axis.z >= Math.cos(MAX_BEND) - 1e-9;
+  };
+  const hx = toward.x - prev.x;
+  const hz = toward.z - prev.z;
+  const base = Math.atan2(hz, hx);
+  // Nearest to `toward` first, then further round the circle either way.
+  for (let k = 0; k <= 32; k++) {
+    for (const sgn of k === 0 ? [1] : [1, -1]) {
+      const a = base + (sgn * k * Math.PI) / 32;
+      const p = { x: prev.x + rho * Math.cos(a), y, z: prev.z + rho * Math.sin(a) };
+      if (ok(p)) return p;
+    }
+  }
+  return null;
 }
+
+/**
+ * Re-places hanging ring k so that it is exactly `rest` from ring k − 1 and from `next` (the resting
+ * ring after it), bends by at most 30° at k and (if it hangs) at k − 1, stays clear of solids and
+ * still hangs. Returns its new place, nearest to where it was, or null when there is none.
+ */
+function rehang(pos: Vec3[], r: number[], hanging: boolean[], k: number, next: Vec3, rest: number, w: World): Vec3 | null {
+  const a = pos[k - 1];
+  const ax = sub(next, a);
+  const d = len(ax);
+  if (d < 1e-9 || d > 2 * rest) return null;
+  const u = unit(ax);
+  const m = { x: (a.x + next.x) / 2, y: (a.y + next.y) / 2, z: (a.z + next.z) / 2 };
+  const rho = Math.sqrt(Math.max(0, rest * rest - (d / 2) * (d / 2)));
+  // Two unit vectors across the circle's plane.
+  const t0 = Math.abs(u.y) < 0.9 ? { x: 0, y: 1, z: 0 } : { x: 1, y: 0, z: 0 };
+  const dot = u.x * t0.x + u.y * t0.y + u.z * t0.z;
+  const e1 = unit({ x: t0.x - u.x * dot, y: t0.y - u.y * dot, z: t0.z - u.z * dot });
+  const e2 = { x: u.y * e1.z - u.z * e1.y, y: u.z * e1.x - u.x * e1.z, z: u.x * e1.y - u.y * e1.x };
+  const cosMax = Math.cos(MAX_BEND);
+  const before = k >= 2 && hanging[k - 1] ? unit(sub(a, pos[k - 2])) : null;
+  let best: Vec3 | null = null;
+  let bestD = Infinity;
+  for (let j = 0; j < 64; j++) {
+    const ang = (j * Math.PI) / 32;
+    const p = { x: m.x + rho * (Math.cos(ang) * e1.x + Math.sin(ang) * e2.x), y: m.y + rho * (Math.cos(ang) * e1.y + Math.sin(ang) * e2.y), z: m.z + rho * (Math.cos(ang) * e1.z + Math.sin(ang) * e2.z) };
+    const din = unit(sub(p, a));
+    const dout = unit(sub(next, p));
+    if (din.x * dout.x + din.y * dout.y + din.z * dout.z < cosMax - 1e-9) continue; // bend at k
+    if (before && before.x * din.x + before.y * din.y + before.z * din.z < cosMax - 1e-9) continue; // bend at k − 1
+    const probe = { ...p };
+    if (pushOutBody(probe, CLEARANCE * r[k], w)) continue; // clear of solids
+    if (supportOf(w, p, r[k]) !== null) continue; // must still hang
+    const dd = len(sub(p, pos[k]));
+    if (dd < bestD) {
+      bestD = dd;
+      best = p;
+    }
+  }
+  return best;
+}
+

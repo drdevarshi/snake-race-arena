@@ -16,7 +16,7 @@ import { surfaceAt } from "../world3d/ground";
 import { MODE } from "../world3d/movement";
 import { SANDBOX_V2 } from "../world3d/world";
 import { radiusProfile, samplePathInto, v3, type Vec3 } from "./bodyPath";
-import { createSupportState, MAX_BEND, NECK, pushOutBody, SETTLE_TIME, supportBody, supportOf, walkableTopBelow } from "./bodySupport";
+import { createSupportState, MAX_BEND, pushOutBody, SETTLE_TIME, supportBody, supportOf, walkableTopBelow } from "./bodySupport";
 import { BODY_LENGTH, MAX_RADIUS } from "./dragonBuild";
 import { createFollowState, followStep } from "./follow";
 
@@ -89,9 +89,7 @@ function run(size: 12 | 20, setup: Setup, script: Script, seconds: number): Repo
       // (a, b) resting at surface + r (within 10% of r), once settled.
       if (top !== null) {
         since[i] = since[i] < 0 ? 0 : since[i] + FRAME;
-        // The neck (within NECK × the head's radius of the head) eases up to meet the head instead.
-        const neck = i * rest < NECK * (HEAD_RADIUS[size] / 1000);
-        if (since[i] >= SETTLE_TIME && !neck) record("resting at surface + r (±10% r)", Math.abs(q.y - (top + r[i])) / r[i], 0.1, f, i);
+        if (since[i] >= SETTLE_TIME) record("resting at surface + r (±10% r)", Math.abs(q.y - (top + r[i])) / r[i], 0.1, f, i);
       } else {
         since[i] = -1;
         hanging++;
@@ -112,8 +110,7 @@ function run(size: 12 | 20, setup: Setup, script: Script, seconds: number): Repo
         const b = sub(world[i + 1], world[i]);
         const cos = (a.x * b.x + a.y * b.y + a.z * b.z) / (Math.hypot(a.x, a.y, a.z) * Math.hypot(b.x, b.y, b.z));
         const bend = Math.acos(Math.min(1, cos));
-        // 0.1° allowance for floating-point rounding only.
-        record("hanging bend (≤ 30°)", (bend * 180) / Math.PI, (MAX_BEND * 180) / Math.PI + 0.1, f, i);
+        record("hanging bend (≤ 30°)", (bend * 180) / Math.PI, (MAX_BEND * 180) / Math.PI, f, i);
       }
       if (!supported[i] && supported[i - 1]) report.maxHangDrop = Math.max(report.maxHangDrop, world[i - 1].y - world[i].y);
     }
@@ -127,22 +124,16 @@ function run(size: 12 | 20, setup: Setup, script: Script, seconds: number): Repo
 }
 
 /**
- * Every B5 limit is checked on every frame and every violation is recorded. Each scenario asserts
- * none, except the KNOWN GAPS it names (pending the owner's decision; the limits themselves are not
- * changed): they are measured and printed with their worst values so the report can quote them.
- * Penetration of surfaces and solids (B5 d) is never allowed.
+ * Every B5 limit is checked on every frame and every ring, and every violation is recorded with its
+ * worst value and where it first happened; each scenario asserts there are none.
  */
 const GAPS: string[] = [];
 
-function expectWithin(rep: Report, knownGaps: string[] = []): void {
-  const unexpected = Object.entries(rep.violations)
-    .filter(([what]) => !knownGaps.includes(what))
-    .map(([what, v]) => `${what}: ${v.count} ring-frames, worst ${v.worst.toFixed(3)} (limit ${v.limit}), first at ${v.first}`);
+function expectWithin(rep: Report): void {
+  const unexpected = Object.entries(rep.violations).map(([what, v]) => `${what}: ${v.count} ring-frames, worst ${v.worst.toFixed(3)} (limit ${v.limit}), first at ${v.first}`);
   expect(unexpected).toEqual([]);
 }
 
-/** Known gaps while the falling head drags the body over an edge (see the PR). */
-const EDGE_GAPS = ["resting at surface + r (±10% r)", "hanging spacing (±5%)", "hanging bend (≤ 30°)"];
 let currentName = "";
 
 const sub = (a: Vec3, b: Vec3): Vec3 => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
@@ -198,7 +189,7 @@ describe.each([12, 20] as const)("B5 body support, %i m dragon", (size) => {
 
   it("walking off the deck's far edge: the body follows over the edge and comes to rest below", () => {
     const rep = run(size, onGround(size, 0, -45, NORTH, 100), () => ({ throttle: 8 }), 10);
-    expectWithin(rep, EDGE_GAPS);
+    expectWithin(rep);
     expect(rep.modes.has(MODE.falling)).toBe(true);
     expect(rep.hanging).toBeGreaterThan(5);
     expect(rep.final.supported.every(Boolean)).toBe(true);
@@ -206,7 +197,7 @@ describe.each([12, 20] as const)("B5 body support, %i m dragon", (size) => {
 
   it("walking off Ramp B's 15 m drop", () => {
     const rep = run(size, onGround(size, 101, -100, NORTH, 100), () => ({ throttle: 8 }), 10);
-    expectWithin(rep, EDGE_GAPS);
+    expectWithin(rep);
     expect(rep.modes.has(MODE.falling)).toBe(true);
     expect(rep.hanging).toBeGreaterThan(5);
   });
@@ -223,7 +214,7 @@ describe.each([12, 20] as const)("B5 body support, %i m dragon", (size) => {
       () => ({}),
       4,
     );
-    expectWithin(still, ["hanging bend (≤ 30°)"]);
+    expectWithin(still);
     const { pts, supported } = still.final;
     const top = p.h / 1000;
     const onTop = pts.filter((q, i) => supported[i] && Math.abs(q.y - top) < 1.5).length;
@@ -234,7 +225,7 @@ describe.each([12, 20] as const)("B5 body support, %i m dragon", (size) => {
 });
 
 afterAll(() => {
-  console.log(["B5 known gaps (measured, not asserted; see the PR):", ...(GAPS.length ? GAPS : ["none"])].join("\n  "));
+  console.log(["B5 violations:", ...(GAPS.length ? GAPS : ["none"])].join("\n  "));
 });
 
 describe("B5 (f): body placement never changes gameplay", () => {

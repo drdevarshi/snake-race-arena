@@ -4,7 +4,7 @@ import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Matrix4, PointLight, Vector3, type ShaderMaterial } from "three";
 import { updateBodyGeometry } from "./bodyGeometry";
-import { HeadPath, computeFramesInto, samplePathInto, type Frame, type Vec3 } from "./bodyPath";
+import { HeadPath, computeFramesInto, samplePathInto, v3, type Frame, type Vec3 } from "./bodyPath";
 import { BODY_LENGTH, build, type Built } from "./dragonBuild";
 import { createSupportState, supportBody, type BodyContext } from "./bodySupport";
 import { createFollowState, followStep } from "./follow";
@@ -77,7 +77,7 @@ export function Dragon({ skinId, quality, paused, follow, scale = 1 }: DragonPro
   }, [route, follow]);
 
   const scratch = useMemo(
-    () => ({ m: new Matrix4(), roll: new Matrix4(), x: new Vector3(), y: new Vector3(), z: new Vector3(), p: new Vector3(), scl: new Vector3(), light: new Vector3() }),
+    () => ({ m: new Matrix4(), roll: new Matrix4(), x: new Vector3(), y: new Vector3(), z: new Vector3(), p: new Vector3(), scl: new Vector3(), light: new Vector3(), headFrame: { t: v3(), n: v3(), b: v3() } as Frame }),
     [],
   );
 
@@ -137,7 +137,15 @@ export function Dragon({ skinId, quality, paused, follow, scale = 1 }: DragonPro
     place(built.fin, pts[lastI], frames[lastI], 0, 0.55);
     const headRoot = built.head.root;
     headRoot.matrixAutoUpdate = false;
-    place(headRoot, pts[0], frames[0]);
+    // On the ground the rings right behind the head rest at their own height, which can be a little
+    // below the head; aim the head along the neck over about 1.5 head radii instead of the first
+    // short segment, so it does not tip up (visual only).
+    let headFrame = frames[0];
+    if (f?.ground) {
+      const back = Math.max(1, Math.min(rings - 1, Math.ceil((1.5 * f.ground.headRadius) / scale / spacing)));
+      headFrame = aimFrame(scratch.headFrame, pts[0], pts[back]);
+    }
+    place(headRoot, pts[0], headFrame);
     headRoot.matrix.scale(scratch.scl.setScalar(headRoot.scale.x));
     // Lean the head into turns (the body follows the flight path and does not roll).
     if (f && f.bank !== 0) headRoot.matrix.multiply(scratch.roll.makeRotationZ(-f.bank * 0.7));
@@ -171,4 +179,32 @@ export function Dragon({ skinId, quality, paused, follow, scale = 1 }: DragonPro
       <pointLight ref={light} color={SKINS[skinId].glow} intensity={QUALITY[quality].dragonLight} distance={9 * scale} decay={2} />
     </group>
   );
+}
+
+/** A frame whose tangent points from `behind` to `ahead`, with the back facing up (no roll). */
+function aimFrame(out: Frame, ahead: Vec3, behind: Vec3): Frame {
+  let tx = ahead.x - behind.x;
+  let ty = ahead.y - behind.y;
+  let tz = ahead.z - behind.z;
+  const tl = Math.hypot(tx, ty, tz) || 1;
+  tx /= tl;
+  ty /= tl;
+  tz /= tl;
+  let nx = -ty * tx;
+  let ny = 1 - ty * ty;
+  let nz = -ty * tz;
+  const nl = Math.hypot(nx, ny, nz) || 1;
+  nx /= nl;
+  ny /= nl;
+  nz /= nl;
+  out.t.x = tx;
+  out.t.y = ty;
+  out.t.z = tz;
+  out.n.x = nx;
+  out.n.y = ny;
+  out.n.z = nz;
+  out.b.x = ty * nz - tz * ny;
+  out.b.y = tz * nx - tx * nz;
+  out.b.z = tx * ny - ty * nx;
+  return out;
 }

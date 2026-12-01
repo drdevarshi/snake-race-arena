@@ -17,6 +17,31 @@ export function rampWalkable(r: Ramp): boolean {
   return r.h * 65_536 <= (r.z1 - r.z0) * TAN40_Q16;
 }
 
+/**
+ * Where a ball of radius R centred over (x, z) rests on a ramp or bank, as a "top" height t (its
+ * centre rests at t + R), or −1 when the ball cannot touch the ramp's top there. The ball touches the
+ * sloping top (or its edges) at the point that holds it highest: on the slope that is R × sin(slope)
+ * uphill of the centre, which puts the centre R / cos(slope) above the slope under it; near the
+ * ends and sides it rests on the edge, so it rolls smoothly over them. Integers only.
+ */
+export function rampTop(r: Ramp, x: number, z: number, R: number): number {
+  const ox = x < r.x0 ? r.x0 - x : x > r.x1 ? x - r.x1 : 0;
+  const rho2 = R * R - ox * ox;
+  if (rho2 <= 0) return -1;
+  const rho = isqrt(rho2);
+  const L = r.z1 - r.z0;
+  const hyp = isqrt(L * L + r.h * r.h);
+  // Offset t from the centre to the touching point, measured uphill.
+  const ideal = Math.trunc((rho * r.h) / hyp);
+  const lo = Math.max(r.rise < 0 ? z - r.z1 : r.z0 - z, -rho);
+  const hi = Math.min(r.rise < 0 ? z - r.z0 : r.z1 - z, rho);
+  if (lo > hi) return -1;
+  const t = ideal < lo ? lo : ideal > hi ? hi : ideal;
+  const at = rampHeight(r, r.rise < 0 ? z - t : z + t);
+  const top = at + isqrt(rho2 - t * t) - R;
+  return top >= 0 ? top : -1;
+}
+
 export type Surface = {
   /** Height of the surface top, mm. */
   top: number;
@@ -27,9 +52,10 @@ export type Surface = {
 
 /**
  * The highest surface top under a head at (x, z) that is no higher than `yMax`. `reach` is the
- * head's radius: a surface counts when it lies under any part of the head's footprint (a disc of
- * that radius), so the head can rest on an edge and steps onto the deck from a ramp are seen in
- * time. The floor and hill are always there, so a surface is always found.
+ * head's radius: the deck, pillar and pole tops count when they lie under any part of the head's
+ * footprint (a disc of that radius), so the head can rest on an edge; ramps count where a ball of
+ * that radius rests on them (rampTop). The floor and hill are always there, so a surface is always
+ * found.
  */
 export function surfaceAt(w: World, x: number, z: number, yMax: number, reach = 0, walkableOnly = false): Surface {
   let best: Surface = { top: groundHeight(w, x, z), walkable: true, ramp: null };
@@ -55,10 +81,13 @@ export function surfaceAt(w: World, x: number, z: number, yMax: number, reach = 
     if (reach > 0 ? dx * dx + dz * dz < rr * rr : dx * dx + dz * dz <= rr * rr) consider(p.h, true, null);
   }
   for (const r of w.ramps) {
-    const hz = disc(r.x0, r.x1, r.z0, r.z1);
-    if (hz < 0) continue;
-    // Highest point of the ramp under the footprint: toward its high end, as far as the disc reaches.
-    consider(rampHeight(r, r.rise < 0 ? z - hz : z + hz), rampWalkable(r), r);
+    if (reach === 0) {
+      if (disc(r.x0, r.x1, r.z0, r.z1) >= 0) consider(rampHeight(r, z), rampWalkable(r), r);
+      continue;
+    }
+    // Where the head (a ball of radius `reach`) rests on the ramp.
+    const t = rampTop(r, x, z, reach);
+    if (t >= 0) consider(t, rampWalkable(r), r);
   }
   return best;
 }
@@ -87,11 +116,8 @@ export function steepFaceAt(w: World, x: number, z: number, reach: number): Surf
   let best: Surface | null = null;
   for (const r of w.ramps) {
     if (rampWalkable(r)) continue;
-    const ox = x < r.x0 ? r.x0 - x : x > r.x1 ? x - r.x1 : 0;
-    const oz = z < r.z0 ? r.z0 - z : z > r.z1 ? z - r.z1 : 0;
-    if (ox * ox + oz * oz >= reach * reach) continue;
-    const hz = isqrt(reach * reach - ox * ox);
-    const top = rampHeight(r, r.rise < 0 ? z - hz : z + hz);
+    const top = rampTop(r, x, z, reach);
+    if (top < 0) continue;
     if (!best || top > best.top) best = { top, walkable: false, ramp: r };
   }
   return best;

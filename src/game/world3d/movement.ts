@@ -13,7 +13,7 @@ import { atan2Q, clamp, cosQ, idiv, isqrt, mulQ, signedAngle, sinQ, wrapAngle } 
 import { deflect, resolveCollisions } from "./collide";
 import { approach, createFlight, FLIGHT, HEAD_RADIUS, hashState, mix, stepFlight, type FlightConfig, type FlightState } from "./flight";
 import { highestWalkableTop, lowestWalkableTop, steepFaceAt, surfaceAt, TAN40_Q16 } from "./ground";
-import { groundHeight, type World } from "./world";
+import { groundHeight, type Ramp, type World } from "./world";
 import { inAnyRamp, resolveStrict, worldEdge } from "./strict";
 
 /** Ground and falling settings (owner-approved 30 Nov; Spec.md §8.2). */
@@ -247,17 +247,15 @@ function ground(s: FlightState, i: InputFrame, w: World, r: number): void {
     return f !== null && f.top > faceLimit ? f : null;
   };
   const face = climbsFace(nx, nz);
-  if (face && face.ramp) {
+  // In front of the slope itself (within its width, on its low side): the slope is a wall that the
+  // head may not climb, so cancel the uphill part of the move and turn along it. Its vertical sides
+  // and high end are ordinary walls, resolved below.
+  const facingSlope = (rp: Ramp) => s.x >= rp.x0 && s.x <= rp.x1 && (rp.rise < 0 ? s.z >= rp.z0 : s.z <= rp.z1);
+  if (face && face.ramp && facingSlope(face.ramp)) {
     const rp = face.ramp;
     touched = true;
-    // Which side of the bank the head is on: its sides and high end are vertical walls, its low end
-    // is the slope itself. Cancel the part of the move toward the bank and turn along that face.
-    const ox = s.x < rp.x0 ? -1 : s.x > rp.x1 ? 1 : 0;
-    const oz = s.z < rp.z0 ? -1 : s.z > rp.z1 ? 1 : 0;
-    if (ox !== 0 && (nx - s.x) * ox < 0) nx = s.x;
-    if (oz !== 0 && (nz - s.z) * oz < 0) nz = s.z;
-    if (ox === 0 && oz === 0 && (rp.rise < 0 ? nz < s.z : nz > s.z)) nz = s.z; // on the slope's toe: no uphill
-    turn(ox === 0 && oz === 0 ? downhillYaw(rp.rise) : atan2Q(ox, oz));
+    if (rp.rise < 0 ? nz < s.z : nz > s.z) nz = s.z; // no uphill
+    turn(downhillYaw(rp.rise));
     if (climbsFace(nx, nz)) {
       nx = s.x;
       nz = s.z;
@@ -294,9 +292,9 @@ function ground(s: FlightState, i: InputFrame, w: World, r: number): void {
     }
   } else if (y0 - target <= maxRise) {
     s.y = target; // down a walkable slope
-  } else if (y0 - target <= GROUND.stepDown && y0 + Math.max(vy0 - FALL.gravity, FALL.terminal) - target <= GROUND.stepDown) {
-    // A small drop: follow it under gravity without leaving the ground (rule B4 d). (If the last
-    // ground speed was upward and would carry the head more than 0.5 m above the ground, it falls.)
+  } else if (y0 - target <= GROUND.stepDown && vy0 <= 0) {
+    // A small drop: follow it under gravity without leaving the ground (rule B4 d). (Leaving the
+    // ground while still moving up, for example off a ramp's edge, is a fall: see below.)
     s.y = Math.max(y0 + Math.max(vy0 - FALL.gravity, FALL.terminal), target);
   } else {
     // The ground falls away: start falling from the last ground vertical speed (rule B4 d).
@@ -308,6 +306,9 @@ function ground(s: FlightState, i: InputFrame, w: World, r: number): void {
     if (resolveStrict(s, before, w, r, "fall", wallTurner(s, null))) touched = true;
     if (touched) s.contacts++;
     landIfResting(s, w, r);
+    // Landed on the very tick it started to fall: a small drop after all, so on the ground the
+    // vertical speed is the height change (B4 a).
+    if ((s.mode as number) === MODE.ground) s.vy = s.y - y0;
     return;
   }
   s.vy = s.y - y0; // on the ground, vertical speed is the surface's rate (B4 a)

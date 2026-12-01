@@ -11,15 +11,15 @@
  * Shapes, as felt by a head of radius R (they match the resting heights in ground.ts):
  * - pillars and poles: an upright cylinder grown by R, flat on top (as in M2a);
  * - the deck: its rectangle grown by a disc of radius R (round corners), from y0 − R to y1 + R;
- * - ramps and the bank: their rectangle grown by a disc of radius R, up to the highest point of the
- *   slope under that disc, plus R (the head's footprint, as for resting on them);
+ * - ramps and the bank: where a ball of radius R would rest on them (ground.ts rampTop), so a head
+ *   resting on a slope or rolling over its edge is exactly touching;
  * - the floor and hill (Falling only): the ground height under the head's centre, plus R.
  */
 import { atan2Q, cosQ, isqrt, mulQ, signedAngle, sinQ, wrapAngle } from "./fixed";
 import { EDGE_STEER } from "./collide";
 import type { FlightState } from "./flight";
-import { rampWalkable } from "./ground";
-import { groundHeight, rampHeight, type Box, type Pillar, type Ramp, type World } from "./world";
+import { rampTop, rampWalkable } from "./ground";
+import { groundHeight, type Box, type Pillar, type Ramp, type World } from "./world";
 
 /** Turn per tick in a pocket or when every way is blocked (angle units, ≈ 660°/s). */
 const BOXED_TURN = 2_400;
@@ -42,12 +42,9 @@ function discOverlaps(x: number, z: number, x0: number, x1: number, z0: number, 
   return ox * ox + oz * oz < R * R;
 }
 
-/** Highest point of a ramp's slope under a disc of radius R at (x, z), or −1 when not over it. */
+/** Where the head rests on a ramp (ground.ts rampTop): top + R is its resting height, or −1. */
 export function rampTopUnder(r: Ramp, x: number, z: number, R: number): number {
-  const [ox, oz] = outside(x, z, r.x0, r.x1, r.z0, r.z1);
-  if (ox * ox + oz * oz >= R * R) return -1;
-  const hz = isqrt(R * R - ox * ox);
-  return rampHeight(r, r.rise < 0 ? z - hz : z + hz);
+  return rampTop(r, x, z, R);
 }
 
 /** A solid's description for one tick. */
@@ -129,28 +126,22 @@ function rampSolid(r: Ramp, R: number, stopOnTop: boolean): Solid {
     },
     exits: (q) => {
       const out = rectExits(q.x, q.z, r.x0, r.x1, r.z0, r.z1, R);
-      // Down the slope, horizontally, to where the slope under the footprint is low enough.
-      const need = q.y - R; // the slope under the footprint must be at most this high
-      if (need >= 0) {
-        const L = r.z1 - r.z0;
-        // rampHeight(z') ≤ need for z' ≥ zy (rise −1), or z' ≤ zy (rise +1).
-        let zy = r.rise < 0 ? r.z1 - Math.trunc(((need + 1) * L - 1) / r.h) : r.z0 + Math.trunc(((need + 1) * L - 1) / r.h);
-        if (r.rise < 0) {
-          while (rampHeight(r, zy) > need) zy++;
-          while (zy > r.z0 && rampHeight(r, zy - 1) <= need) zy--;
-        } else {
-          while (rampHeight(r, zy) > need) zy--;
-          while (zy < r.z1 && rampHeight(r, zy + 1) <= need) zy++;
+      // Down the slope, horizontally: the smallest shift that clears the slope at this height.
+      const dir = r.rise < 0 ? 1 : -1;
+      const clear = (d: number) => {
+        const t = rampTop(r, q.x, q.z + dir * d, R);
+        return t < 0 || q.y >= t + R;
+      };
+      let hi = 1;
+      while (!clear(hi) && hi < 1 << 26) hi *= 2;
+      if (clear(hi)) {
+        let lo = 0;
+        while (hi - lo > 1) {
+          const mid = lo + ((hi - lo) >> 1);
+          if (clear(mid)) hi = mid;
+          else lo = mid;
         }
-        const [ox] = outside(q.x, q.z, r.x0, r.x1, r.z0, r.z1);
-        const hz = ox * ox < R * R ? isqrt(R * R - ox * ox) : 0;
-        let z = r.rise < 0 ? zy + hz : zy - hz;
-        // The footprint must clear the slope at the new place (rounding): step on until it does.
-        const p = { x: q.x, y: q.y, z };
-        let guard = 0;
-        while (rampTopUnder(r, p.x, p.z, R) >= 0 && p.y < rampTopUnder(r, p.x, p.z, R) + R && guard++ < 64) p.z += r.rise < 0 ? 1 : -1;
-        z = p.z;
-        out.push([q.x, z]);
+        out.push([q.x, q.z + dir * hi]);
       }
       return out;
     },
