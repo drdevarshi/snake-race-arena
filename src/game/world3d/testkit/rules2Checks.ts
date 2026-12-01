@@ -263,11 +263,12 @@ export function rules2Checker(W: World, R: number) {
 
     // B7 (c): never stuck.
     if (window.length === 0) window.push({ x: prev.x, y: prev.y, z: prev.z, speed: 0, mode: prev.mode, contact: false });
-    window.push({ x: s.x, y: s.y, z: s.z, speed: s.speed, mode: s.mode, contact });
-    // A change of direction of travel is "asked for" when the throttle points the new way.
+    // The direction of travel the input asks for: boost drives forwards whatever the throttle.
+    const asked = input.boost ? 1 : Math.sign(input.throttle);
+    window.push({ x: s.x, y: s.y, z: s.z, speed: s.speed, mode: s.mode, contact, asked });
+    // A change of direction of travel is "asked for" when the input points the new way.
     if (s.speed !== 0) {
       const sg = Math.sign(s.speed);
-      const asked = input.boost ? 1 : Math.sign(input.throttle); // boost drives forwards whatever the throttle
       if (lastSpeedSign !== 0 && sg !== lastSpeedSign && asked !== sg) uncommandedFlip = true;
       lastSpeedSign = sg;
     }
@@ -282,7 +283,7 @@ export function rules2Checker(W: World, R: number) {
         stuckWindows[cat] = (stuckWindows[cat] ?? 0) + 1;
         lastStuck = cat;
       }
-      if (!res.ok) fail(`stuck: moved ${Math.round(Math.sqrt(res.displacement2))} mm, needed ${Math.round(res.required10 / 10)} mm (E_free ${res.eFree}, E_contact ${res.eContact}${res.reversal ? ", with a reversal" : ""})`);
+      if (!res.ok) fail(`stuck: moved ${res.measured} mm over ${res.phases} phase${res.phases > 1 ? "s" : ""} (start to end ${Math.round(Math.sqrt(res.displacement2))} mm), needed ${Math.round(res.required10 / 10)} mm (E_free ${res.eFree}, E_contact ${res.eContact}${res.reversal ? ", with a reversal" : ""})`);
       window = [{ ...window[window.length - 1], speed: 0, contact: false }];
       uncommandedFlip = false;
     }
