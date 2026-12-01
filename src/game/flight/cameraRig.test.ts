@@ -16,8 +16,50 @@ import { BLEND_TIME, CAMERA_CLEARANCE, createRig, desired, FRAMING, MAX_ACCEL, M
 
 const W = SANDBOX_V2;
 const DT = 0.02;
-/** Half the narrowest view angle: portrait iPhone 13 (72° vertical field of view, 390 × 844). */
-const HALF_VIEW = (Math.atan(Math.tan((36 * Math.PI) / 180) * (390 / 844)) * 180) / Math.PI;
+/**
+ * The screens the head must stay visible on (B11 f), with the scene's fields of view (FlightScene:
+ * 58° vertical in landscape, 72° in portrait; near plane 0.3 m).
+ */
+const VIEWS = [
+  { name: "laptop 1280×800", aspect: 1280 / 800, fov: 58 },
+  { name: "laptop 1920×1080", aspect: 1920 / 1080, fov: 58 },
+  { name: "iPhone 13 portrait", aspect: 390 / 844, fov: 72 },
+  { name: "iPhone 13 landscape", aspect: 844 / 390, fov: 58 },
+];
+const NEAR = 0.3;
+
+/**
+ * How far inside the camera's view frustum the whole head is (m; negative = some of it is outside),
+ * on the narrowest of the screens. The camera never rolls: its up is world up projected.
+ */
+function headInView(rig: RigState, head: { x: number; y: number; z: number }, R: number): number {
+  const f = rig.dir;
+  let rx = f.z;
+  let rz = -f.x; // a horizontal side vector, square to forward (the camera never rolls)
+  const rl = Math.hypot(rx, rz) || 1;
+  rx /= rl;
+  rz /= rl;
+  // up = right × forward
+  const upx = 0 * f.z - rz * f.y;
+  const upy = rz * f.x - rx * f.z;
+  const upz = rx * f.y - 0 * f.x;
+  const vx = head.x - rig.pos.x;
+  const vy = head.y - rig.pos.y;
+  const vz = head.z - rig.pos.z;
+  const z = vx * f.x + vy * f.y + vz * f.z;
+  const x = vx * rx + vz * rz;
+  const y = vx * upx + vy * upy + vz * upz;
+  let worst = z - NEAR - R;
+  for (const v of VIEWS) {
+    const tv = Math.tan(((v.fov / 2) * Math.PI) / 180);
+    const th = tv * v.aspect;
+    // Distance inside each side plane (planes through the eye; a sphere fits when all are ≥ R).
+    const inH = (z * th - Math.abs(x)) / Math.hypot(1, th) - R;
+    const inV = (z * tv - Math.abs(y)) / Math.hypot(1, tv) - R;
+    worst = Math.min(worst, inH, inV);
+  }
+  return worst;
+}
 
 const target = (s: FlightState, size: number) => ({
   head: { x: s.x / 1000, y: s.y / 1000, z: s.z / 1000 },
@@ -27,8 +69,8 @@ const target = (s: FlightState, size: number) => ({
   mode: s.mode,
 });
 
-type Stats = { ticks: number; worstSpeed: number; worstDv: number; worstTurn: number; worstHead: number; inside: number; pushedTicks: number; outOfView: number; outRuns: Set<number>; run: number };
-const newStats = (): Stats => ({ ticks: 0, worstSpeed: 0, worstDv: 0, worstTurn: 0, worstHead: 0, inside: 0, pushedTicks: 0, outOfView: 0, outRuns: new Set(), run: 0 });
+type Stats = { ticks: number; worstSpeed: number; worstDv: number; worstTurn: number; worstHead: number; inside: number; pushedTicks: number; outOfView: number; outRuns: Set<number>; run: number; samples: string[] };
+const newStats = (): Stats => ({ ticks: 0, worstSpeed: 0, worstDv: 0, worstTurn: 0, worstHead: Infinity, inside: 0, pushedTicks: 0, outOfView: 0, outRuns: new Set(), run: 0, samples: [] });
 
 /** Is p inside a solid or closer than the clearance to one (with 1 cm of slack)? */
 function tooClose(p: { x: number; y: number; z: number }): boolean {
@@ -52,14 +94,14 @@ function watch(size: number, stats: Stats) {
   let prevDir = { x: 0, y: 0, z: 1 };
   let prevPos = { x: 0, y: 0, z: 0 };
   let first = true;
+  let tick = 0;
   return (s: FlightState) => {
     stepRig(rig, target(s, size), DT, W);
     const v = rig.vel;
     const moved = Math.hypot(rig.pos.x - prevPos.x, rig.pos.y - prevPos.y, rig.pos.z - prevPos.z) / DT;
     const dv = Math.hypot(v.x - prevVel.x, v.y - prevVel.y, v.z - prevVel.z);
     const turn = (Math.acos(Math.min(1, prevDir.x * rig.dir.x + prevDir.y * rig.dir.y + prevDir.z * rig.dir.z)) * 180) / Math.PI;
-    const hx = s.x / 1000 - rig.pos.x, hy = s.y / 1000 - rig.pos.y, hz = s.z / 1000 - rig.pos.z;
-    const head = (Math.acos(Math.min(1, (hx * rig.dir.x + hy * rig.dir.y + hz * rig.dir.z) / Math.hypot(hx, hy, hz))) * 180) / Math.PI;
+    const inside = headInView(rig, { x: s.x / 1000, y: s.y / 1000, z: s.z / 1000 }, HEAD_RADIUS[size as 12 | 20] / 1000);
     if (!first) {
       if (rig.pushed) stats.pushedTicks++;
       else {
@@ -69,13 +111,16 @@ function watch(size: number, stats: Stats) {
       }
       stats.worstTurn = Math.max(stats.worstTurn, turn);
     }
-    stats.worstHead = Math.max(stats.worstHead, head);
-    if (head > HALF_VIEW) {
+    stats.worstHead = Math.min(stats.worstHead, inside);
+    if (inside < 0) {
+      // Reported with the run and tick, so a failure can be replayed (setupRun(run), tick).
+      if (stats.samples.length < 5) stats.samples.push(`run ${stats.run} tick ${tick} mode ${s.mode}: ${(-inside).toFixed(2)} m outside`);
       stats.outOfView++;
       stats.outRuns.add(stats.run);
     }
     if (tooClose(rig.pos)) stats.inside++;
     stats.ticks++;
+    tick++;
     first = false;
     prevVel = { ...v };
     prevDir = { ...rig.dir };
@@ -85,17 +130,14 @@ function watch(size: number, stats: Stats) {
 
 const REPORT: string[] = [];
 
-function expectLimits(name: string, st: Stats, headInViewIsKnownGap = false) {
+function expectLimits(name: string, st: Stats) {
   REPORT.push(
-    `${name}: speed ≤ ${st.worstSpeed.toFixed(1)} m/s, Δv ≤ ${st.worstDv.toFixed(2)} m/s per tick (${st.pushedTicks} of ${st.ticks} ticks pushed out of a solid), view turn ≤ ${(st.worstTurn / DT).toFixed(0)}°/s, head ≤ ${st.worstHead.toFixed(1)}° off centre (limit ${HALF_VIEW.toFixed(1)}°; outside it on ${st.outOfView} ticks in ${st.outRuns.size} runs)`,
+    `${name}: speed ≤ ${st.worstSpeed.toFixed(1)} m/s, Δv ≤ ${st.worstDv.toFixed(2)} m/s per tick (${st.pushedTicks} of ${st.ticks} ticks pushed out of a solid), view turn ≤ ${(st.worstTurn / DT).toFixed(0)}°/s, whole head at least ${st.worstHead.toFixed(2)} m inside the view on every screen (outside on ${st.outOfView} ticks in ${st.outRuns.size} runs${st.samples.length ? `: ${st.samples.join("; ")}` : ""})`,
   );
   expect(st.worstSpeed).toBeLessThanOrEqual(MAX_SPEED + 1e-6);
   expect(st.worstDv).toBeLessThanOrEqual(MAX_ACCEL * DT + 1e-6);
   expect(st.worstTurn).toBeLessThanOrEqual(((MAX_TURN * DT) * 180) / Math.PI + 1e-6);
-  // KNOWN GAP in the random stress runs (pending the owner's decision): when the dragon backs up or
-  // turns hard close to the camera, the bearing to the head can change faster than the 180°/s view
-  // limit (d), so the head can briefly leave the narrowest (portrait) view (f). Measured and reported.
-  if (!headInViewIsKnownGap) expect(st.worstHead).toBeLessThanOrEqual(HALF_VIEW);
+  expect(st.outOfView).toBe(0); // the whole head inside the view on every screen, every tick (f)
   expect(st.inside).toBe(0);
 }
 
@@ -145,10 +187,13 @@ describe("B11 camera", () => {
 
   it("blends to the new framing in 0.6–1.0 s without overshooting (c)", () => {
     for (const [from, to] of [
+      // Every change between the three modes.
       [MODE.air, MODE.ground],
-      [MODE.ground, MODE.falling],
-      [MODE.falling, MODE.ground],
+      [MODE.air, MODE.falling],
       [MODE.ground, MODE.air],
+      [MODE.ground, MODE.falling],
+      [MODE.falling, MODE.air],
+      [MODE.falling, MODE.ground],
     ]) {
       const rig = createRig();
       const t0 = { head: { x: 0, y: 20, z: 100 }, yaw: 0, pitch: 0, size: 12, mode: from };
@@ -185,9 +230,10 @@ describe("B11 camera", () => {
     expectLimits(name, st);
   });
 
-  it("over 400 seeded B7 stress runs at both sizes (d–f)", () => {
+  const CAM_RUNS = Number(process.env.CAM_RUNS ?? 10_000);
+  it(`over ${CAM_RUNS} seeded B7 stress runs at both sizes (d–f)`, () => {
     const st = newStats();
-    for (let i = 0; i < 400; i++) {
+    for (let i = 0; i < CAM_RUNS; i++) {
       const { r, size, s } = setupRun(i);
       st.run = i;
       const check = watch(size, st);
@@ -202,6 +248,6 @@ describe("B11 camera", () => {
         check(s);
       }
     }
-    expectLimits("400 stress runs", st, true);
-  }, 300_000);
+    expectLimits("stress runs", st);
+  }, 3_600_000);
 });

@@ -45,8 +45,16 @@ export const BLEND_TIME = 0.8;
 export const MAX_ACCEL = 75;
 /** Fastest the viewing direction turns (radians per second): 180°/s. */
 export const MAX_TURN = Math.PI;
+/** Version 2: how fast the camera swings round behind the dragon (radians per second): 60°/s. */
+export const MAX_ORBIT = Math.PI / 3;
 /** The view aims at most this far (radians) from the head: 8°. */
 const HEAD_AIM = (8 * Math.PI) / 180;
+/** Version 2: the furthest round the head (radians) the camera aims at once: 30°. */
+const ORBIT_STEP = Math.PI / 6;
+/** Version 2: the camera stops this fraction of its framing distance inside the world's hard edge. */
+const EDGE_KEEP = 0.5;
+/** Version 2: the camera starts braking for the hard edge once it needs this deceleration (m/s²). */
+const EDGE_BRAKE = 0.6 * MAX_ACCEL;
 /** Spring rate (1/s) of the camera's follow. */
 const FOLLOW = 4;
 
@@ -63,6 +71,12 @@ export type RigState = {
   prevTarget: Vec | null;
   /** True when the last step pushed the camera out of a solid. */
   pushed: boolean;
+  /** Version 2: the heading the camera sits behind, following the dragon's at most 60°/s. */
+  camYaw: number;
+  /** The target's velocity last step (for following its acceleration too). */
+  prevTv: Vec | null;
+  /** The head's position last step. */
+  prevHead: Vec | null;
 };
 
 /** Extra space kept between the camera and any solid (m). */
@@ -80,6 +94,9 @@ export function createRig(): RigState {
     blend: null,
     prevTarget: null,
     pushed: false,
+    camYaw: 0,
+    prevTv: null,
+    prevHead: null,
   };
 }
 
@@ -196,6 +213,9 @@ export function stepRig(rig: RigState, t: RigTarget, dt: number, w: World, lookY
     rig.dir = unit(sub(d.look, d.pos));
     rig.prevTarget = { ...d.pos };
     rig.pushed = false;
+    rig.camYaw = t.yaw;
+    rig.prevTv = null;
+    rig.prevHead = { ...t.head };
     rig.ready = true;
     return;
   }
@@ -216,7 +236,16 @@ export function stepRig(rig: RigState, t: RigTarget, dt: number, w: World, lookY
     if (u >= 1) rig.blend = null;
   }
 
-  const d = desired(t, lookYaw, lookPitch, rig.framing);
+  // Version 2: the camera swings round behind the dragon at most 60°/s, so its own movement never
+  // turns the view faster than the 180°/s allowed (B11 d) and the head stays in view (f).
+  if (w.id !== "sandbox-v1") {
+    let diff = (t.yaw - rig.camYaw) % (2 * Math.PI);
+    if (diff > Math.PI) diff -= 2 * Math.PI;
+    if (diff < -Math.PI) diff += 2 * Math.PI;
+    const step = MAX_ORBIT * h;
+    rig.camYaw += Math.max(-step, Math.min(step, diff));
+  } else rig.camYaw = t.yaw;
+  const d = desired({ ...t, yaw: rig.camYaw }, lookYaw, lookPitch, rig.framing);
   pushOut(d.pos, w);
   const prev = rig.prevTarget ?? d.pos;
   const tv = capped(scaleV(sub(d.pos, prev), 1 / h), MAX_SPEED);
@@ -242,16 +271,79 @@ export function stepRig(rig: RigState, t: RigTarget, dt: number, w: World, lookY
   }
 
   // Version 2 flights, every mode: a critically damped spring toward the target that also matches its
-  // velocity, with the B11 limits on speed and on changes of velocity.
+  // velocity and acceleration (so it follows a turn without falling behind), with the B11 limits on
+  // speed and on changes of velocity.
   const k = FOLLOW;
-  const acc = capped(
+  // Go round the head, not past it: when the camera is far round from where it should be (after
+  // being held back by a solid, or after a sharp turn), it aims at a point at most ORBIT_STEP further
+  // round the head from where it is, so it swings round at a distance instead of cutting across close
+  // to the head, where the view would have to turn faster than allowed to keep the head in it (f).
+  let goal = d.pos;
+  let goalV = tv;
+  const relC = sub(rig.pos, t.head);
+  const relD = sub(d.pos, t.head);
+  const lc = Math.hypot(relC.x, relC.y, relC.z);
+  const ld = Math.hypot(relD.x, relD.y, relD.z);
+  const headV = rig.prevHead ? capped(scaleV(sub(t.head, rig.prevHead), 1 / h), MAX_SPEED) : tv;
+  rig.prevHead = { ...t.head };
+  if (lc > 1e-6 && ld > 1e-6) {
+    const ang = Math.acos(Math.max(-1, Math.min(1, (relC.x * relD.x + relC.y * relD.y + relC.z * relD.z) / (lc * ld))));
+    if (ang > ORBIT_STEP) {
+      const f = ORBIT_STEP / ang;
+      const u = slerp(scaleV(relC, 1 / lc), scaleV(relD, 1 / ld), f, ang);
+      const r = lc + (ld - lc) * f;
+      goal = { x: t.head.x + u.x * r, y: t.head.y + u.y * r, z: t.head.z + u.z * r };
+      pushOut(goal, w);
+      goalV = headV; // keep up with the head while swinging round it
+    }
+  }
+  const ta = rig.prevTv ? capped(scaleV(sub(goalV, rig.prevTv), 1 / h), MAX_ACCEL) : { x: 0, y: 0, z: 0 };
+  rig.prevTv = { ...goalV };
+  let acc = capped(
     {
-      x: k * k * (d.pos.x - rig.pos.x) + 2 * k * (tv.x - rig.vel.x),
-      y: k * k * (d.pos.y - rig.pos.y) + 2 * k * (tv.y - rig.vel.y),
-      z: k * k * (d.pos.z - rig.pos.z) + 2 * k * (tv.z - rig.vel.z),
+      x: ta.x + k * k * (goal.x - rig.pos.x) + 2 * k * (goalV.x - rig.vel.x),
+      y: ta.y + k * k * (goal.y - rig.pos.y) + 2 * k * (goalV.y - rig.vel.y),
+      z: ta.z + k * k * (goal.z - rig.pos.z) + 2 * k * (goalV.z - rig.vel.z),
     },
     MAX_ACCEL,
   );
+  // The world's hard edge stops the head dead and sends it along the edge at up to 52 m/s. A camera
+  // still closing on it would arrive next to the head as it races sideways, faster than the view may
+  // turn (f). So the camera, while following the head toward an edge, brakes in good time to stop
+  // half its framing distance inside it.
+  {
+    const keep = rig.framing.back * t.size * EDGE_KEEP;
+    const limit = w.hardEdge / 1000 - keep;
+    const brake = { x: 0, z: 0 };
+    let braking = false;
+    for (const key of ["x", "z"] as const) {
+      const sign = Math.sign(rig.vel[key]);
+      const vn = Math.abs(rig.vel[key]);
+      // Only while following the head toward the edge (the camera between the head and the middle).
+      if (vn === 0 || sign * rig.pos[key] >= sign * t.head[key]) continue;
+      const rem = limit - sign * rig.pos[key];
+      // Deceleration needed to stop at the limit (or at once, beyond it).
+      const need = rem > 0 ? (vn * vn) / (2 * rem) : vn / h;
+      if (need < EDGE_BRAKE) continue;
+      const a = Math.min(MAX_ACCEL, need, vn / h);
+      if (sign * acc[key] > -a) {
+        brake[key] = -sign * a;
+        braking = true;
+      }
+    }
+    if (braking) {
+      // The braking takes priority; the rest of the follow gets what the limit leaves.
+      // Braking for two edges at once (in a corner) shares the limit between them.
+      const bl = Math.hypot(brake.x, brake.z);
+      const bs = bl > MAX_ACCEL ? MAX_ACCEL / bl : 1;
+      const bx = brake.x !== 0 ? brake.x * bs : null;
+      const bz = brake.z !== 0 ? brake.z * bs : null;
+      const used = (bx ?? 0) ** 2 + (bz ?? 0) ** 2;
+      const free = Math.sqrt(Math.max(0, MAX_ACCEL * MAX_ACCEL - used));
+      const rest = capped({ x: bx === null ? acc.x : 0, y: acc.y, z: bz === null ? acc.z : 0 }, free);
+      acc = { x: bx ?? rest.x, y: rest.y, z: bz ?? rest.z };
+    }
+  }
   rig.vel = capped({ x: rig.vel.x + acc.x * h, y: rig.vel.y + acc.y * h, z: rig.vel.z + acc.z * h }, MAX_SPEED);
   const before = { x: rig.pos.x + rig.vel.x * h, y: rig.pos.y + rig.vel.y * h, z: rig.pos.z + rig.vel.z * h };
   rig.pos = { ...before };
@@ -274,7 +366,9 @@ export function stepRig(rig: RigState, t: RigTarget, dt: number, w: World, lookY
   const cos = Math.max(-1, Math.min(1, rig.dir.x * want.x + rig.dir.y * want.y + rig.dir.z * want.z));
   const angle = Math.acos(cos);
   if (angle > 1e-9) {
-    const step = Math.min(MAX_TURN * h, angle * (1 - Math.exp(-10 * h)));
+    // Ease toward the aim, but turn at the full allowed rate once the head is well off-centre.
+    const headOff = Math.acos(Math.max(-1, Math.min(1, rig.dir.x * toHead.x + rig.dir.y * toHead.y + rig.dir.z * toHead.z)));
+    const step = Math.min(MAX_TURN * h, headOff > HEAD_AIM ? angle : angle * (1 - Math.exp(-10 * h)));
     rig.dir = slerp(rig.dir, want, step / angle, angle);
   }
   const dist = Math.hypot(d.look.x - rig.pos.x, d.look.y - rig.pos.y, d.look.z - rig.pos.z);
