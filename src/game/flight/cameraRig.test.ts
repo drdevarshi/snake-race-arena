@@ -1,7 +1,9 @@
 /**
  * B11: the camera. Reference framing per mode, steady state, blending on mode changes, smoothness
  * limits, collision protection and the head always in view, over the three v2 scripted flights and
- * seeded B7 stress runs at both sizes. (Version 1 flights keep exactly the M2a camera; its own
+ * seeded B7 stress runs at both sizes. B11 (f) as clarified by the owner on 1 Dec 2026: the head must
+ * be actually visible, not only inside the view frustum; no solid may hide it completely. The line of
+ * sight is measured on every tick and reported; the scripted flights must never hide it. (Version 1 flights keep exactly the M2a camera; its own
  * guarantees are checked by the M2a stress test, unchanged.)
  */
 import { afterAll, describe, expect, it } from "vitest";
@@ -12,7 +14,7 @@ import { createWorldFlight, MODE, stepWorld } from "../world3d/movement";
 import { SCRIPTED_FLIGHTS_V2 } from "../world3d/scripted";
 import { nextGap, nextInput, setupRun } from "../world3d/testkit/stressRuns";
 import { groundHeight, SANDBOX_V2 } from "../world3d/world";
-import { BLEND_TIME, CAMERA_CLEARANCE, createRig, desired, FRAMING, MAX_ACCEL, MAX_SPEED, MAX_TURN, stepRig, type RigState } from "./cameraRig";
+import { BLEND_TIME, CAMERA_CLEARANCE, clearView, createRig, desired, FRAMING, lineHit, MAX_ACCEL, MAX_SPEED, MAX_TURN, pushOut, stepRig, type RigState, type Vec } from "./cameraRig";
 
 const W = SANDBOX_V2;
 const DT = 0.02;
@@ -61,6 +63,32 @@ function headInView(rig: RigState, head: { x: number; y: number; z: number }, R:
   return worst;
 }
 
+/**
+ * Is the head completely hidden from the camera by a solid (B11 f, clarified 1 Dec 2026)? It is when
+ * the lines of sight to its centre (stopping at its surface) and to points 0.9 R above, below, left and
+ * right of the centre (as seen from the camera) are all blocked. One clear line means part of the head
+ * shows.
+ */
+function headHidden(cam: Vec, head: Vec, R: number): boolean {
+  const v = { x: head.x - cam.x, y: head.y - cam.y, z: head.z - cam.z };
+  const L = Math.hypot(v.x, v.y, v.z);
+  if (L <= R) return false;
+  let sx = v.z / L;
+  let sz = -v.x / L;
+  const sl = Math.hypot(sx, sz) || 1;
+  sx /= sl;
+  sz /= sl;
+  const k = 0.9 * R;
+  const pts = [
+    { x: head.x - (v.x / L) * R, y: head.y - (v.y / L) * R, z: head.z - (v.z / L) * R },
+    { x: head.x, y: head.y + k, z: head.z },
+    { x: head.x, y: head.y - k, z: head.z },
+    { x: head.x + sx * k, y: head.y, z: head.z + sz * k },
+    { x: head.x - sx * k, y: head.y, z: head.z - sz * k },
+  ];
+  return pts.every((q) => lineHit(cam, q, W) !== null);
+}
+
 const target = (s: FlightState, size: number) => ({
   head: { x: s.x / 1000, y: s.y / 1000, z: s.z / 1000 },
   yaw: (s.yaw / 65536) * 2 * Math.PI,
@@ -69,8 +97,50 @@ const target = (s: FlightState, size: number) => ({
   mode: s.mode,
 });
 
-type Stats = { ticks: number; worstSpeed: number; worstDv: number; worstTurn: number; worstHead: number; inside: number; pushedTicks: number; outOfView: number; outRuns: Set<number>; run: number; samples: string[] };
-const newStats = (): Stats => ({ ticks: 0, worstSpeed: 0, worstDv: 0, worstTurn: 0, worstHead: Infinity, inside: 0, pushedTicks: 0, outOfView: 0, outRuns: new Set(), run: 0, samples: [] });
+type Stats = {
+  ticks: number;
+  worstSpeed: number;
+  worstDv: number;
+  worstTurn: number;
+  worstHead: number;
+  inside: number;
+  pushedTicks: number;
+  outOfView: number;
+  outRuns: Set<number>;
+  run: number;
+  samples: string[];
+  /** Line of sight (B11 f, clarified): ticks with the head completely hidden, runs, stretches. */
+  hidden: number;
+  hiddenRuns: Set<number>;
+  streak: number;
+  longestHidden: number;
+  longestAt: string;
+  /** Hidden stretches by length: ≤ 5, 6–15, 16–25, 26–50, over 50 ticks. */
+  stretches: number[];
+};
+const newStats = (): Stats => ({
+  ticks: 0,
+  worstSpeed: 0,
+  worstDv: 0,
+  worstTurn: 0,
+  worstHead: Infinity,
+  inside: 0,
+  pushedTicks: 0,
+  outOfView: 0,
+  outRuns: new Set(),
+  run: 0,
+  samples: [],
+  hidden: 0,
+  hiddenRuns: new Set(),
+  streak: 0,
+  longestHidden: 0,
+  longestAt: "none",
+  stretches: [0, 0, 0, 0, 0],
+});
+const endStretch = (st: Stats) => {
+  if (st.streak > 0) st.stretches[st.streak <= 5 ? 0 : st.streak <= 15 ? 1 : st.streak <= 25 ? 2 : st.streak <= 50 ? 3 : 4]++;
+  st.streak = 0;
+};
 
 /** Is p inside a solid or closer than the clearance to one (with 1 cm of slack)? */
 function tooClose(p: { x: number; y: number; z: number }): boolean {
@@ -119,6 +189,15 @@ function watch(size: number, stats: Stats) {
       stats.outRuns.add(stats.run);
     }
     if (tooClose(rig.pos)) stats.inside++;
+    if (headHidden(rig.pos, { x: s.x / 1000, y: s.y / 1000, z: s.z / 1000 }, HEAD_RADIUS[size as 12 | 20] / 1000)) {
+      stats.hidden++;
+      stats.hiddenRuns.add(stats.run);
+      stats.streak++;
+      if (stats.streak > stats.longestHidden) {
+        stats.longestHidden = stats.streak;
+        stats.longestAt = `run ${stats.run} size ${size} ticks ${tick - stats.streak + 1}–${tick} mode ${s.mode}`;
+      }
+    } else endStretch(stats);
     stats.ticks++;
     tick++;
     first = false;
@@ -130,7 +209,21 @@ function watch(size: number, stats: Stats) {
 
 const REPORT: string[] = [];
 
+/**
+ * Line-of-sight targets set by the owner on 1 Dec 2026 ("guard today's figures"), with the B11 (d)
+ * smoothness limits unchanged: the head is never completely hidden in the scripted flights; walking
+ * off the deck's far edge it is hidden for at most 0.75 s at a time; over the stress runs it is hidden
+ * on at most 1.5 % of ticks and for at most 6 s at a time.
+ */
+const HIDDEN_MAX_SHARE = 0.015;
+const HIDDEN_MAX_STRETCH = 6;
+const DECK_EDGE_MAX_STRETCH = 0.75;
+
 function expectLimits(name: string, st: Stats) {
+  endStretch(st);
+  REPORT.push(
+    `${name}: line of sight (B11 f, clarified): head completely hidden on ${st.hidden} of ${st.ticks} ticks (${((100 * st.hidden) / st.ticks).toFixed(3)}%) in ${st.hiddenRuns.size} runs; hidden stretches ≤5 / 6–15 / 16–25 / 26–50 / >50 ticks: ${st.stretches.join(" / ")}; longest ${st.longestHidden} ticks (${(st.longestHidden * DT).toFixed(2)} s, ${st.longestAt})`,
+  );
   REPORT.push(
     `${name}: speed ≤ ${st.worstSpeed.toFixed(1)} m/s, Δv ≤ ${st.worstDv.toFixed(2)} m/s per tick (${st.pushedTicks} of ${st.ticks} ticks pushed out of a solid), view turn ≤ ${(st.worstTurn / DT).toFixed(0)}°/s, whole head at least ${st.worstHead.toFixed(2)} m inside the view on every screen (outside on ${st.outOfView} ticks in ${st.outRuns.size} runs${st.samples.length ? `: ${st.samples.join("; ")}` : ""})`,
   );
@@ -228,6 +321,7 @@ describe("B11 camera", () => {
       check(s);
     }
     expectLimits(name, st);
+    expect(st.hidden).toBe(0); // the head is never completely hidden by a solid (f, clarified)
   });
 
   const CAM_RUNS = Number(process.env.CAM_RUNS ?? 10_000);
@@ -249,5 +343,74 @@ describe("B11 camera", () => {
       }
     }
     expectLimits("stress runs", st);
+    // The share is a figure of the full set of 10,000 runs (a smaller sample, CAM_RUNS < 10,000, varies).
+    if (CAM_RUNS >= 10_000) expect(st.hidden / st.ticks).toBeLessThanOrEqual(HIDDEN_MAX_SHARE);
+    expect(st.longestHidden * DT).toBeLessThanOrEqual(HIDDEN_MAX_STRETCH);
   }, 3_600_000);
+});
+
+describe("B11 (f) line of sight (clarified by the owner, 1 Dec 2026)", () => {
+  const P = W.pillars[3]; // x −35 m, z 15 m, radius 3.5 m, 30 m tall
+  const px = P.x / 1000;
+  const pz = P.z / 1000;
+
+  it("lineHit finds each kind of solid between two points, and nothing when the line is clear", () => {
+    const cases: [string, Vec, Vec, string | null][] = [
+      ["through a pillar", { x: px - 20, y: 5, z: pz }, { x: px + 20, y: 5, z: pz }, "pillar"],
+      ["over the pillar's top", { x: px - 20, y: 35, z: pz }, { x: px + 20, y: 35, z: pz }, null],
+      ["past the pillar's side", { x: px - 20, y: 5, z: pz + 4 }, { x: px + 20, y: 5, z: pz + 4 }, null],
+      ["through the deck", { x: 0, y: 25, z: -50 }, { x: 0, y: 2, z: -50 }, "deck"],
+      ["under the deck", { x: -30, y: 6, z: -50 }, { x: 30, y: 6, z: -50 }, null],
+      ["through Ramp A", { x: -20, y: 1, z: -10 }, { x: -20, y: 30, z: -50 }, "ramp"],
+      ["above Ramp A", { x: -20, y: 16, z: -5 }, { x: -20, y: 30, z: -38 }, null],
+      ["through the hill", { x: -150, y: 5, z: 60 }, { x: -30, y: 5, z: 60 }, "hill"],
+      ["over the hill", { x: -150, y: 25, z: 60 }, { x: -30, y: 25, z: 60 }, null],
+      ["into the floor", { x: 150, y: 5, z: 150 }, { x: 160, y: -1, z: 150 }, "floor"],
+    ];
+    for (const [name, a, b, what] of cases) expect(lineHit(a, b, W)?.what ?? null, name).toBe(what);
+  });
+
+  it("clearView keeps the reference place whenever it and the camera both see the head", () => {
+    const head = { x: 150, y: 1, z: 150 };
+    const p = { x: 150, y: 5.2, z: 135.6 };
+    expect(clearView(head, p, W, 12, p)).toBe(p);
+  });
+
+  it("clearView: dragon below the deck's far edge, camera stuck on the deck top: aims for a place that sees the head and that it can reach without going through the deck", () => {
+    const head = { x: 0, y: 1, z: -72 };
+    const cam = { x: 0, y: 16.2, z: -56 }; // on the deck top, 1.2 m clearance
+    const want = { x: 0, y: 8, z: -55 }; // the reference place, under the deck
+    pushOut(want, W);
+    expect(lineHit(head, cam, W)?.what).toBe("deck");
+    const aim = clearView(head, want, W, 20, cam);
+    expect(lineHit(head, aim, W)).toBeNull();
+    expect(lineHit(cam, aim, W)).toBeNull();
+  });
+
+  it("clearView: a pillar between the head and the camera: the aim sees the head and keeps its distance", () => {
+    const head = { x: px, y: 8, z: pz - 10 };
+    const cam = { x: px, y: 14, z: pz + 22 };
+    expect(lineHit(head, cam, W)?.what).toBe("pillar");
+    const aim = clearView(head, { ...cam }, W, 20, cam);
+    expect(lineHit(head, aim, W)).toBeNull();
+    expect(Math.hypot(aim.x - head.x, aim.y - head.y, aim.z - head.z)).toBeGreaterThanOrEqual(0.5 * 20 - 1e-9);
+  });
+
+  it.each([12, 20] as const)("walking off the deck's far edge (the 1 Dec iPhone report), size %i m: the camera regains sight of the head within 0.75 s, within the smoothness limits", (size) => {
+    // Walking off the deck's far edge at about 5 m/s: the head drops 15 m below the deck's top while
+    // the camera is above it. The drop cannot be foreseen while the dragon walks level, so the head may
+    // be hidden briefly; the v7 camera kept it hidden 2.1 s (12 m) and 3.5 s (20 m).
+    const s = createWorldFlight(W, 2);
+    Object.assign(s, { x: 0, z: -45_000, yaw: 32_768, mode: MODE.ground, speed: 100, vy: 0 });
+    s.y = surfaceAt(W, s.x, s.z, 1e6, HEAD_RADIUS[size], true).top + HEAD_RADIUS[size];
+    const st = newStats();
+    const check = watch(size, st);
+    for (let t = 0; t < 600; t++) {
+      stepWorld(s, { ...NEUTRAL, throttle: 1 }, { world: W, size, rules: 2 });
+      check(s);
+    }
+    expect(s.z).toBeLessThan(-61_000); // it did walk off the edge
+    expectLimits(`walking off the deck's far edge, ${size} m`, st);
+    expect(st.longestHidden * DT).toBeLessThanOrEqual(DECK_EDGE_MAX_STRETCH);
+  });
 });
