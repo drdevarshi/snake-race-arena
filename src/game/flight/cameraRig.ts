@@ -225,7 +225,15 @@ export function lineHit(a: Vec, b: Vec, w: World): { t: number; what: string } |
       const cz = a.z - s.z / 1000;
       const r = s.r / 1000;
       const A = d.x * d.x + d.z * d.z;
-      if (A < 1e-12) continue;
+      if (A < 1e-12) {
+        // Vertical (it moves under 1 µm sideways): inside the cylinder's circle for the whole segment
+        // or never, so only its height decides.
+        if (cx * cx + cz * cz < r * r) {
+          const [lo, hi] = lin(a.y - s.h / 1000, d.y, 0, 1);
+          take(lo, hi, what);
+        }
+        continue;
+      }
       const B = 2 * (cx * d.x + cz * d.z);
       const disc = B * B - 4 * A * (cx * cx + cz * cz - r * r);
       if (disc <= 0) continue;
@@ -280,6 +288,10 @@ export function lineHit(a: Vec, b: Vec, w: World): { t: number; what: string } |
         const sq = Math.sqrt(disc);
         take((-qb - sq) / (2 * qa), (-qb + sq) / (2 * qa), "hill");
       }
+    } else {
+      // Vertical (qa·t² is below 1e-12 m over the segment): the condition is linear, qb·t + qc < 0.
+      const [lo, hi] = lin(qc, qb, 0, 1);
+      take(lo, hi, "hill");
     }
   }
   {

@@ -414,3 +414,86 @@ describe("B11 (f) line of sight (clarified by the owner, 1 Dec 2026)", () => {
     expect(st.longestHidden * DT).toBeLessThanOrEqual(DECK_EDGE_MAX_STRETCH);
   });
 });
+
+describe("B11 (f) line of sight: vertical and near-vertical segments (v8.1, independent review F1)", () => {
+  // Expected first-hit fractions t are worked out by hand from the segment's heights; tolerance 1e-6
+  // (the vertical cases are exact up to rounding).
+  const P = W.pillars[3]; // x −35 m, z 15 m, radius 3.5 m, 30 m tall
+  const px = P.x / 1000;
+  const pz = P.z / 1000;
+  const ph = P.h / 1000;
+  const pr = P.r / 1000;
+  const Q = W.poles[0];
+  const qx = Q.x / 1000;
+  const qz = Q.z / 1000;
+  const qh = Q.h / 1000;
+  const hx = W.hill.x / 1000; // the hill's centre: dome 22 m high, 60 m radius
+  const hz = W.hill.z / 1000;
+  const TOL = 1e-6;
+  type C = [string, Vec, Vec, string | null, number | null];
+  const cases: C[] = [
+    // name, from, to, expected solid (null: clear), expected t (null: not checked)
+    ["V1 vertical from 10 m above pillar 3 to 5 m below its top", { x: px, y: ph + 10, z: pz }, { x: px, y: ph - 5, z: pz }, "pillar", 10 / 15],
+    ["V2 vertical starting inside pillar 3 (5 m up), rising above it", { x: px, y: 5, z: pz }, { x: px, y: ph + 5, z: pz }, "pillar", 0],
+    ["V5 vertical from 4 m above pole 0 to 4 m below its top", { x: qx, y: qh + 4, z: qz }, { x: qx, y: qh - 4, z: qz }, "pole", 0.5],
+    ["V6 as V1 but 1 µm sideways", { x: px, y: ph + 10, z: pz }, { x: px + 1e-6, y: ph - 5, z: pz }, "pillar", 10 / 15],
+    ["H1 vertical at the hill's centre from 30 m to 10 m (top at 22 m)", { x: hx, y: 30, z: hz }, { x: hx, y: 10, z: hz }, "hill", 8 / 20],
+    ["H2 vertical starting inside the hill (10 m) rising to 30 m", { x: hx, y: 10, z: hz }, { x: hx, y: 30, z: hz }, "hill", 0],
+    ["H4 as H1 but 1 µm sideways", { x: hx, y: 30, z: hz }, { x: hx + 1e-6, y: 10, z: hz }, "hill", 8 / 20],
+    ["H1b vertical 30 m from the hill's centre (top 16.5 m), from 20 m to 10 m", { x: hx + 30, y: 20, z: hz }, { x: hx + 30, y: 10, z: hz }, "hill", 3.5 / 10],
+    ["V3 vertical above pillar 3's top (both ends outside)", { x: px, y: ph + 10, z: pz }, { x: px, y: ph + 1, z: pz }, null, null],
+    ["V4 vertical 0.5 m beside pillar 3, from 40 m to 2 m", { x: px + pr + 0.5, y: 40, z: pz }, { x: px + pr + 0.5, y: 2, z: pz }, null, null],
+    ["V4b vertical 0.5 m beside pole 0", { x: qx + Q.r / 1000 + 0.5, y: qh + 4, z: qz }, { x: qx + Q.r / 1000 + 0.5, y: 2, z: qz }, null, null],
+    ["H3 vertical above the hill's top, from 40 m to 23 m", { x: hx, y: 40, z: hz }, { x: hx, y: 23, z: hz }, null, null],
+    ["H3b vertical just outside the hill's radius (61 m), from 20 m to 1 m", { x: hx + 61, y: 20, z: hz }, { x: hx + 61, y: 1, z: hz }, null, null],
+    ["D1 vertical through the deck (12–15 m) from 25 m to 5 m", { x: 0, y: 25, z: -50 }, { x: 0, y: 5, z: -50 }, "deck", 10 / 20],
+    // Ramp A rises from the floor at z = +1 m to 15 m at z = −40 m: at z = −20 m its top is 15·21/41 m.
+    ["R1 vertical into Ramp A at z −20 m (top 15·21/41 m) from 20 m to 2 m", { x: -20, y: 20, z: -20 }, { x: -20, y: 2, z: -20 }, "ramp", (20 - (15 * 21) / 41) / 18],
+    ["T1 tangent to pillar 3's side", { x: px - 20, y: 5, z: pz + pr }, { x: px + 20, y: 5, z: pz + pr }, null, null],
+  ];
+  it.each(cases)("%s", (_name, a, b, what, t) => {
+    const hit = lineHit(a, b, W);
+    if (what === null) expect(hit).toBeNull();
+    else {
+      expect(hit?.what).toBe(what);
+      if (t !== null) expect(Math.abs((hit?.t ?? Infinity) - t)).toBeLessThanOrEqual(TOL);
+    }
+  });
+
+  it("clearView: the head descending vertically onto the hill: the look-ahead point inside the hill is rejected, and the camera still steers to a place that sees the head", () => {
+    // The head 0.8 m above the hill's far slope (40 m from the centre: surface 12.22 m), sinking at
+    // 6 m/s with no sideways movement; the reference place is on the near side, low, with the dome
+    // between it and the head.
+    const surf = 22 * (1 - (40 * 40) / (60 * 60));
+    const head = { x: hx + 40, y: surf + 0.6 + 0.8, z: hz };
+    const ahead = { x: head.x, y: head.y - 6 * 0.5, z: head.z }; // 0.5 s ahead: inside the hill
+    const p = { x: hx - 66, y: 4, z: hz };
+    expect(lineHit(head, p, W)?.what).toBe("hill"); // the reference place does not see the head
+    // stepRig drops a look-ahead point that lies past a solid: the vertical segment must report it.
+    const toAhead = lineHit(head, ahead, W);
+    expect(toAhead?.what).toBe("hill");
+    expect(Math.abs((toAhead?.t ?? Infinity) - (head.y - surf) / (head.y - ahead.y))).toBeLessThanOrEqual(TOL);
+    // With the point rejected (null), the camera aims for a place that sees the head and can reach it.
+    const aim = clearView(head, p, W, 12, p, null);
+    expect(aim).not.toBe(p);
+    expect(lineHit(head, aim, W)).toBeNull();
+    expect(lineHit(p, aim, W)).toBeNull();
+    // Had it been kept, no place could also see a point inside the hill: the camera would not steer.
+    expect(clearView(head, p, W, 12, p, ahead)).toBe(p);
+  });
+
+  it("stepRig: a vertical descent onto the hill's top (speed 0, Down held): head never hidden, all limits kept", () => {
+    const s = createWorldFlight(W, 2);
+    Object.assign(s, { x: W.hill.x, z: W.hill.z, y: 30_000, yaw: 0, speed: 0, mode: MODE.air, vy: 0 });
+    const st = newStats();
+    const check = watch(12, st);
+    for (let t = 0; t < 300; t++) {
+      stepWorld(s, { ...NEUTRAL, down: true }, { world: W, size: 12, rules: 2 });
+      check(s);
+    }
+    expect([s.x, s.z]).toEqual([W.hill.x, W.hill.z]); // it moved straight down
+    expect(s.mode).toBe(MODE.ground); // and landed on the hill's top
+    expectLimits("vertical descent onto the hill's top", st);
+    expect(st.hidden).toBe(0);
+  });
+});
