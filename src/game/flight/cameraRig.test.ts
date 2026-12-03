@@ -580,6 +580,8 @@ describe("v8.2 robustness: non-finite inputs, contact policy, determinate near-t
     ["E6 starts exactly on pillar 3's top face, moving down into it: blocked at t 0", { x: px, y: ph, z: pz }, { x: px + 1, y: ph - 5, z: pz }, "pillar", 0],
     ["E9 ends exactly on the floor: clear", { x: 150, y: 5, z: 150 }, { x: 150, y: 0, z: 150 }, null, null],
     ["E10 runs exactly along the floor: blocked at t 0", { x: 140, y: 0, z: 150 }, { x: 160, y: 0, z: 150 }, "floor", 0],
+    ["E11 runs exactly along pillar 3's side, vertically, below its top: blocked at t 0", { x: px + pr, y: 5, z: pz }, { x: px + pr, y: 10, z: pz }, "pillar", 0],
+    ["E12 the same vertical line above pillar 3's top: clear", { x: px + pr, y: ph + 1, z: pz }, { x: px + pr, y: ph + 5, z: pz }, null, null],
     // Near-vertical near-tangents (0.8 µm sideways along the tangent, 10 m → 5 m, below the top), 1e-9 m
     // from the edge: determinate. (Exactly on the edge is unspecified within rounding: not asserted.)
     // Inside, the chord (half-length √(2·3.5·1e-9) ≈ 84 µm) covers the whole segment: blocked at t 0.

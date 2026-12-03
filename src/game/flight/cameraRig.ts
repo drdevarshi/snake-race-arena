@@ -250,7 +250,7 @@ export function lineHit(a: Vec, b: Vec, w: World): { t: number; what: string } |
         let hi: number;
         if (A === 0) {
           // Exactly vertical: over the circle for the whole segment or never.
-          if (C >= 0) continue;
+          if (C > 0) continue;
           [lo, hi] = [0, 1];
         } else {
           const B = 2 * (cx * d.x + cz * d.z);
