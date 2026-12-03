@@ -435,6 +435,11 @@ export function stepRig(rig: RigState, t: RigTarget, dt: number, w: World, lookY
   // its last valid state. For finite inputs nothing changes, in both versions.
   if (![dt, t.head.x, t.head.y, t.head.z, t.yaw, t.pitch, lookYaw, lookPitch].every(Number.isFinite)) return;
   const mode = t.mode ?? 0;
+  // The same for the other inputs outside their domain: the size must be one of the two dragon
+  // lengths (12 or 20 m), the mode one of the engine's (0 Air, 1 Ground, 2 Falling; absent means Air),
+  // and the follow rate positive and finite (5 in the game; zero never follows, a negative one runs
+  // away). Every valid input passes unchanged, in both versions.
+  if ((t.size !== 12 && t.size !== 20) || (mode !== 0 && mode !== 1 && mode !== 2) || !(stiffness > 0 && stiffness < Infinity)) return;
   if (!rig.ready) {
     rig.mode = mode;
     rig.framing = { ...FRAMING[mode] };

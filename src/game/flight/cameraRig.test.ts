@@ -595,3 +595,89 @@ describe("v8.2 robustness: non-finite inputs, contact policy, determinate near-t
     }
   });
 });
+
+describe("v8.3 robustness: size, mode and follow rate outside their domain", () => {
+  type Call = { tg: RigTarget; stiffness?: number };
+  const good = (k: number, size = 12): RigTarget => ({ head: { x: 150, y: 1.6, z: 150 - 0.3 * k }, yaw: Math.PI, pitch: 0, size, mode: 1 });
+  // The mode set explicitly, including to undefined (absent).
+  const withMode = (k: number, mode: number | undefined): RigTarget => ({ ...good(k), mode });
+  const step = (rig: RigState, c: Call, world: typeof W) => stepRig(rig, c.tg, DT, world, 0, 0, ...(c.stiffness === undefined ? [] : [c.stiffness]));
+
+  // Invalid call → the camera stays exactly as it was, and later valid steps go on exactly as for a
+  // reference rig that never got it; on a fresh rig it stays unplaced. Both versions.
+  const rejects = (name: string, make: () => Call) => {
+    for (const world of [W, SANDBOX]) {
+      const rig = createRig();
+      const ref = createRig();
+      for (let k = 0; k < 5; k++) {
+        stepRig(rig, good(k), DT, world);
+        stepRig(ref, good(k), DT, world);
+      }
+      const before = structuredClone(rig);
+      step(rig, make(), world);
+      expect(rig, `${name} (${world.id}): unchanged`).toEqual(before);
+      for (let k = 5; k < 60; k++) {
+        stepRig(rig, good(k), DT, world);
+        stepRig(ref, good(k), DT, world);
+      }
+      expect(rig, `${name} (${world.id}): continues as if never given`).toEqual(ref);
+      expect([rig.pos.x, rig.pos.y, rig.pos.z, rig.dir.x, rig.dir.y, rig.dir.z].every(Number.isFinite)).toBe(true);
+      const fresh = createRig();
+      step(fresh, make(), world);
+      expect(fresh, `${name} (${world.id}): fresh rig unplaced`).toEqual(createRig());
+    }
+  };
+  // Valid call → the step is taken: the camera is placed (fresh rig) and moves (placed rig), with a
+  // finite state. Both versions.
+  const accepts = (name: string, make: (k: number) => Call) => {
+    for (const world of [W, SANDBOX]) {
+      const fresh = createRig();
+      step(fresh, make(0), world);
+      expect(fresh.ready, `${name} (${world.id}): placed`).toBe(true);
+      const rig = createRig();
+      for (let k = 0; k < 5; k++) step(rig, make(k), world);
+      const before = structuredClone(rig);
+      step(rig, make(5), world);
+      expect(rig, `${name} (${world.id}): stepped`).not.toEqual(before);
+      expect([rig.pos.x, rig.pos.y, rig.pos.z, rig.dir.x, rig.dir.y, rig.dir.z, rig.vel.x, rig.vel.y, rig.vel.z].every(Number.isFinite)).toBe(true);
+    }
+  };
+
+  it("size: anything but 12 or 20 (NaN, ±Infinity, 0, negative, other lengths) is skipped; 12 and 20 are taken", () => {
+    for (const bad of [NaN, Infinity, -Infinity, 0, -0, -12, 11.999999, 12.000001, 16, 19.5, 20.5, 1e9])
+      rejects(`size ${bad}`, () => ({ tg: good(5, bad) }));
+    for (const size of [12, 20]) accepts(`size ${size}`, (k) => ({ tg: good(k, size) }));
+  });
+
+  it("mode: anything but 0, 1, 2 or absent (NaN, ±Infinity, −1, 3, 7, 0.5, 1.5) is skipped; 0, 1, 2 and absent are taken", () => {
+    for (const bad of [NaN, Infinity, -Infinity, -1, 3, 7, 0.5, 1.5, 2.000001])
+      rejects(`mode ${bad}`, () => ({ tg: withMode(5, bad) }));
+    for (const mode of [0, 1, 2, undefined]) accepts(`mode ${mode}`, (k) => ({ tg: withMode(k, mode) }));
+    // Absent is Air, exactly: same steps as mode 0, bit for bit, in both versions.
+    for (const world of [W, SANDBOX]) {
+      const a = createRig();
+      const b = createRig();
+      for (let k = 0; k < 60; k++) {
+        stepRig(a, withMode(k, undefined), DT, world);
+        stepRig(b, withMode(k, 0), DT, world);
+      }
+      expect(a, world.id).toEqual(b);
+    }
+  });
+
+  it("follow rate: anything not positive and finite (NaN, ±Infinity, 0, negative) is skipped; positive finite rates are taken, and 5 is the default", () => {
+    for (const bad of [NaN, Infinity, -Infinity, 0, -0, -5, -1e-9])
+      rejects(`stiffness ${bad}`, () => ({ tg: good(5), stiffness: bad }));
+    for (const s of [1e-9, 0.5, 5, 50, 1e6]) accepts(`stiffness ${s}`, (k) => ({ tg: good(k), stiffness: s }));
+    // An explicit 5 is the default, bit for bit, in both versions.
+    for (const world of [W, SANDBOX]) {
+      const a = createRig();
+      const b = createRig();
+      for (let k = 0; k < 60; k++) {
+        stepRig(a, good(k), DT, world);
+        stepRig(b, good(k), DT, world, 0, 0, 5);
+      }
+      expect(a, world.id).toEqual(b);
+    }
+  });
+});
