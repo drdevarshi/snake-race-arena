@@ -605,8 +605,8 @@ describe("v8.3 robustness: size, mode and follow rate outside their domain", () 
 
   // Invalid call → the camera stays exactly as it was, and later valid steps go on exactly as for a
   // reference rig that never got it; on a fresh rig it stays unplaced. Both versions.
-  const rejects = (name: string, make: () => Call) => {
-    for (const world of [W, SANDBOX]) {
+  const rejects = (name: string, make: () => Call, worlds = [W, SANDBOX]) => {
+    for (const world of worlds) {
       const rig = createRig();
       const ref = createRig();
       for (let k = 0; k < 5; k++) {
@@ -629,8 +629,8 @@ describe("v8.3 robustness: size, mode and follow rate outside their domain", () 
   };
   // Valid call → the step is taken: the camera is placed (fresh rig) and moves (placed rig), with a
   // finite state. Both versions.
-  const accepts = (name: string, make: (k: number) => Call) => {
-    for (const world of [W, SANDBOX]) {
+  const accepts = (name: string, make: (k: number) => Call, worlds = [W, SANDBOX]) => {
+    for (const world of worlds) {
       const fresh = createRig();
       step(fresh, make(0), world);
       expect(fresh.ready, `${name} (${world.id}): placed`).toBe(true);
@@ -665,10 +665,22 @@ describe("v8.3 robustness: size, mode and follow rate outside their domain", () 
     }
   });
 
-  it("follow rate: anything not positive and finite (NaN, ±Infinity, 0, negative) is skipped; positive finite rates are taken, and 5 is the default", () => {
-    for (const bad of [NaN, Infinity, -Infinity, 0, -0, -5, -1e-9])
-      rejects(`stiffness ${bad}`, () => ({ tg: good(5), stiffness: bad }));
-    for (const s of [1e-9, 0.5, 5, 50, 1e6]) accepts(`stiffness ${s}`, (k) => ({ tg: good(k), stiffness: s }));
+  it("follow rate (version 1 only): in sandbox v1 anything not positive and finite (NaN, ±Infinity, 0, negative) is skipped and positive finite rates are taken; sandbox v2 ignores it; 5 is the default", () => {
+    const BAD = [NaN, Infinity, -Infinity, 0, -0, -5, -1e-9];
+    const OK = [1e-9, 0.5, 5, 50, 1e6];
+    for (const bad of BAD) rejects(`stiffness ${bad}`, () => ({ tg: good(5), stiffness: bad }), [SANDBOX]);
+    for (const s of OK) accepts(`stiffness ${s}`, (k) => ({ tg: good(k), stiffness: s }), [W, SANDBOX]);
+    // Version 2 never uses it: any value, valid or not, gives exactly the default's steps, bit for bit,
+    // from the first (placing) step on.
+    for (const s of [...BAD, ...OK]) {
+      const a = createRig();
+      const b = createRig();
+      for (let k = 0; k < 60; k++) {
+        stepRig(a, good(k), DT, W, 0, 0, s);
+        stepRig(b, good(k), DT, W);
+      }
+      expect(a, `stiffness ${s} (${W.id}): same as the default`).toEqual(b);
+    }
     // An explicit 5 is the default, bit for bit, in both versions.
     for (const world of [W, SANDBOX]) {
       const a = createRig();
