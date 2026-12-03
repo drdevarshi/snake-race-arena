@@ -200,8 +200,24 @@ export function pushOut(p: Vec, w: World): void {
  * (pillar, pole, deck, ramp or bank, hill, floor), and which solid; null when the segment is clear.
  * Used for the line of sight from the head to the camera (B11 f, as clarified by the owner on
  * 1 Dec 2026: the head must actually be visible, not only inside the view frustum).
+ *
+ * Contact policy: the solids are closed, and a segment is blocked only where it meets one over a
+ * positive length. Touching at a single point is not blocked: ending exactly on a surface, starting
+ * on one and moving away from it, or grazing it at a tangent. Starting on a surface and moving into
+ * the solid is blocked at t = 0, and running along a face (for example exactly along the floor) is
+ * blocked.
+ *
+ * Precision: geometry is resolved to about 1e-9 m. Contacts, tangents and crossings within about
+ * 1e-12 m of a surface are unspecified (they depend on floating-point rounding), as are hill
+ * crossings by segments moving 20–50 µm sideways, which are located to within about 6 mm along a
+ * 20 m segment. Nothing visible depends on either.
+ *
+ * Inputs must be finite. A segment with any non-finite coordinate (NaN or ±Infinity) is reported as
+ * blocked at t = 0, so a corrupted query can never count as a clear view.
  */
 export function lineHit(a: Vec, b: Vec, w: World): { t: number; what: string } | null {
+  const finite = Number.isFinite;
+  if (!(finite(a.x) && finite(a.y) && finite(a.z) && finite(b.x) && finite(b.y) && finite(b.z))) return { t: 0, what: "invalid" };
   const d = sub(b, a);
   let best: { t: number; what: string } | null = null;
   const take = (lo: number, hi: number, what: string) => {
@@ -414,6 +430,10 @@ export const MAX_SPEED = 55;
  * `stiffness` is the M2a follow rate, used for version 1 flights (sandbox v1).
  */
 export function stepRig(rig: RigState, t: RigTarget, dt: number, w: World, lookYaw = 0, lookPitch = 0, stiffness = 5): void {
+  // A non-finite input (NaN or ±Infinity in the time step, the head, its yaw or pitch, or the look
+  // angles) would spread into the camera's state; the step is skipped instead, so the camera keeps
+  // its last valid state. For finite inputs nothing changes, in both versions.
+  if (![dt, t.head.x, t.head.y, t.head.z, t.yaw, t.pitch, lookYaw, lookPitch].every(Number.isFinite)) return;
   const mode = t.mode ?? 0;
   if (!rig.ready) {
     rig.mode = mode;

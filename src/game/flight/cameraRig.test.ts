@@ -13,8 +13,8 @@ import { surfaceAt } from "../world3d/ground";
 import { createWorldFlight, MODE, stepWorld } from "../world3d/movement";
 import { SCRIPTED_FLIGHTS_V2 } from "../world3d/scripted";
 import { nextGap, nextInput, setupRun } from "../world3d/testkit/stressRuns";
-import { groundHeight, SANDBOX_V2 } from "../world3d/world";
-import { BLEND_TIME, CAMERA_CLEARANCE, clearView, createRig, desired, FRAMING, lineHit, MAX_ACCEL, MAX_SPEED, MAX_TURN, pushOut, stepRig, type RigState, type Vec } from "./cameraRig";
+import { groundHeight, SANDBOX, SANDBOX_V2 } from "../world3d/world";
+import { BLEND_TIME, CAMERA_CLEARANCE, clearView, createRig, desired, FRAMING, lineHit, MAX_ACCEL, MAX_SPEED, MAX_TURN, pushOut, stepRig, type RigState, type RigTarget, type Vec } from "./cameraRig";
 
 const W = SANDBOX_V2;
 const DT = 0.02;
@@ -507,5 +507,91 @@ describe("B11 (f) line of sight: vertical and near-vertical segments (v8.1, inde
     expect(s.mode).toBe(MODE.ground); // and landed on the hill's top
     expectLimits("vertical descent onto the hill's top", st);
     expect(st.hidden).toBe(0);
+  });
+});
+
+describe("v8.2 robustness: non-finite inputs, contact policy, determinate near-tangents", () => {
+  const P = W.pillars[3]; // x −35 m, z 15 m, radius 3.5 m, 30 m tall: all exact in binary
+  const px = P.x / 1000;
+  const pz = P.z / 1000;
+  const ph = P.h / 1000;
+  const pr = P.r / 1000;
+  const TOL = 1e-6;
+
+  it("lineHit reports any non-finite coordinate (NaN, +Infinity, −Infinity) in either end as blocked at t = 0, never clear", () => {
+    const a = { x: px - 10, y: 5, z: pz + 10 }; // a clear segment when finite
+    const b = { x: px + 10, y: 5, z: pz + 10 };
+    expect(lineHit(a, b, W)).toBeNull();
+    for (const bad of [NaN, Infinity, -Infinity])
+      for (const end of ["a", "b"] as const)
+        for (const k of ["x", "y", "z"] as const) {
+          const aa = { ...a };
+          const bb = { ...b };
+          (end === "a" ? aa : bb)[k] = bad;
+          expect(lineHit(aa, bb, W), `${end}.${k} = ${bad}`).toEqual({ t: 0, what: "invalid" });
+        }
+  });
+
+  it("stepRig skips a step with any non-finite input: the camera keeps its last valid state, and later valid steps go on exactly as if it had never come", () => {
+    const head = { x: 150, y: 1.6, z: 150 };
+    const good = (k: number) => ({ head: { x: head.x, y: head.y, z: head.z - 0.3 * k }, yaw: Math.PI, pitch: 0, size: 12, mode: 1 });
+    const bads: [string, () => [RigTarget, number, number, number]][] = [
+      ["dt NaN", () => [good(5), NaN, 0, 0]],
+      ["dt +Infinity", () => [good(5), Infinity, 0, 0]],
+      ["head.x NaN", () => [{ ...good(5), head: { ...good(5).head, x: NaN } }, DT, 0, 0]],
+      ["head.y +Infinity", () => [{ ...good(5), head: { ...good(5).head, y: Infinity } }, DT, 0, 0]],
+      ["head.z −Infinity", () => [{ ...good(5), head: { ...good(5).head, z: -Infinity } }, DT, 0, 0]],
+      ["yaw NaN", () => [{ ...good(5), yaw: NaN }, DT, 0, 0]],
+      ["pitch +Infinity", () => [{ ...good(5), pitch: Infinity }, DT, 0, 0]],
+      ["look yaw NaN", () => [good(5), DT, NaN, 0]],
+      ["look pitch −Infinity", () => [good(5), DT, 0, -Infinity]],
+    ];
+    for (const [name, make] of bads)
+      for (const world of [W, SANDBOX]) {
+        const rig = createRig();
+        const ref = createRig();
+        for (let k = 0; k < 5; k++) {
+          stepRig(rig, good(k), DT, world);
+          stepRig(ref, good(k), DT, world);
+        }
+        const before = structuredClone(rig);
+        const [tg, dt, ly, lp] = make();
+        stepRig(rig, tg, dt, world, ly, lp);
+        expect(rig, `${name} (${world.id}): unchanged`).toEqual(before);
+        for (let k = 5; k < 60; k++) {
+          stepRig(rig, good(k), DT, world);
+          stepRig(ref, good(k), DT, world);
+        }
+        expect(rig, `${name} (${world.id}): continues as if never given`).toEqual(ref);
+        expect([rig.pos.x, rig.pos.y, rig.pos.z, rig.dir.x, rig.dir.y, rig.dir.z].every(Number.isFinite)).toBe(true);
+      }
+    // Before the first valid step, a non-finite input leaves the camera unplaced.
+    const fresh = createRig();
+    stepRig(fresh, { ...good(0), yaw: NaN }, DT, W);
+    expect(fresh).toEqual(createRig());
+  });
+
+  // Contact policy (see lineHit): blocked only over a positive length.
+  const contact: [string, Vec, Vec, string | null, number | null][] = [
+    ["E1 ends exactly on pillar 3's side: clear", { x: px + pr + 10, y: 5, z: pz }, { x: px + pr, y: 5, z: pz }, null, null],
+    ["E2 starts exactly on pillar 3's side, moving in: blocked at t 0", { x: px + pr, y: 5, z: pz }, { x: px + pr - 5, y: 5, z: pz }, "pillar", 0],
+    ["E3 starts exactly on pillar 3's side, moving away: clear", { x: px + pr, y: 5, z: pz }, { x: px + pr + 5, y: 5, z: pz }, null, null],
+    ["E5 ends exactly on pillar 3's top face: clear", { x: px, y: ph + 10, z: pz + 10 }, { x: px, y: ph, z: pz }, null, null],
+    ["E6 starts exactly on pillar 3's top face, moving down into it: blocked at t 0", { x: px, y: ph, z: pz }, { x: px + 1, y: ph - 5, z: pz }, "pillar", 0],
+    ["E9 ends exactly on the floor: clear", { x: 150, y: 5, z: 150 }, { x: 150, y: 0, z: 150 }, null, null],
+    ["E10 runs exactly along the floor: blocked at t 0", { x: 140, y: 0, z: 150 }, { x: 160, y: 0, z: 150 }, "floor", 0],
+    // Near-vertical near-tangents (0.8 µm sideways along the tangent, 10 m → 5 m, below the top), 1e-9 m
+    // from the edge: determinate. (Exactly on the edge is unspecified within rounding: not asserted.)
+    // Inside, the chord (half-length √(2·3.5·1e-9) ≈ 84 µm) covers the whole segment: blocked at t 0.
+    ["N2 near-vertical, 1e-9 m inside pillar 3's edge: blocked at t 0", { x: px + pr - 1e-9, y: 10, z: pz - 4e-7 }, { x: px + pr - 1e-9, y: 5, z: pz + 4e-7 }, "pillar", 0],
+    ["N3 near-vertical, 1e-9 m outside pillar 3's edge: clear", { x: px + pr + 1e-9, y: 10, z: pz - 4e-7 }, { x: px + pr + 1e-9, y: 5, z: pz + 4e-7 }, null, null],
+  ];
+  it.each(contact)("%s", (_name, a, b, what, t) => {
+    const hit = lineHit(a, b, W);
+    if (what === null) expect(hit).toBeNull();
+    else {
+      expect(hit?.what).toBe(what);
+      if (t !== null) expect(Math.abs((hit?.t ?? Infinity) - t)).toBeLessThanOrEqual(TOL);
+    }
   });
 });
