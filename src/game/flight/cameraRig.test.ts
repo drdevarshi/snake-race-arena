@@ -450,6 +450,18 @@ describe("B11 (f) line of sight: vertical and near-vertical segments (v8.1, inde
     // Ramp A rises from the floor at z = +1 m to 15 m at z = −40 m: at z = −20 m its top is 15·21/41 m.
     ["R1 vertical into Ramp A at z −20 m (top 15·21/41 m) from 20 m to 2 m", { x: -20, y: 20, z: -20 }, { x: -20, y: 2, z: -20 }, "ramp", (20 - (15 * 21) / 41) / 18],
     ["T1 tangent to pillar 3's side", { x: px - 20, y: 5, z: pz + pr }, { x: px + 20, y: 5, z: pz + pr }, null, null],
+    // Under 1 µm sideways but crossing the circle's edge (0.8 µm in all, a quarter of it on the start's
+    // side of the edge): the footprint is solved for, not taken from the start point (v8.1 review).
+    // CF1 false positive before: starts over the pillar, leaves it at t = 0.25 while still 6.25 m above
+    // the top, and comes below the top (t = 2/3) only once outside: clear.
+    ["CF1 0.8 µm sideways, starts over pillar 3, leaves at t 0.25 while above its top", { x: px + pr - 2e-7, y: ph + 10, z: pz }, { x: px + pr + 6e-7, y: ph - 5, z: pz }, null, null],
+    // CF2 false negative before: starts beside the pillar, over it from t = 0.25, below its top from
+    // t = 2/3: hits the top at t = 2/3.
+    ["CF2 0.8 µm sideways, starts beside pillar 3, over it from t 0.25, through its top at t 2/3", { x: px + pr + 2e-7, y: ph + 10, z: pz }, { x: px + pr - 6e-7, y: ph - 5, z: pz }, "pillar", 10 / 15],
+    // CF3 below the top all along, beside the pillar, entering its side at t = 0.75.
+    ["CF3 0.8 µm sideways below pillar 3's top, entering its side at t 0.75", { x: px + pr + 6e-7, y: ph - 5, z: pz }, { x: px + pr - 2e-7, y: ph - 6, z: pz }, "pillar", 0.75],
+    // CF4 as CF2 at pole 0 (radius 0.7 m), crossing its edge in z.
+    ["CF4 0.8 µm sideways, starts beside pole 0, over it from t 0.25, through its top at t 0.5", { x: qx, y: qh + 4, z: qz + Q.r / 1000 + 2e-7 }, { x: qx, y: qh - 4, z: qz + Q.r / 1000 - 6e-7 }, "pole", 0.5],
   ];
   it.each(cases)("%s", (_name, a, b, what, t) => {
     const hit = lineHit(a, b, W);

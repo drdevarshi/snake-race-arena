@@ -226,12 +226,28 @@ export function lineHit(a: Vec, b: Vec, w: World): { t: number; what: string } |
       const r = s.r / 1000;
       const A = d.x * d.x + d.z * d.z;
       if (A < 1e-12) {
-        // Vertical (it moves under 1 µm sideways): inside the cylinder's circle for the whole segment
-        // or never, so only its height decides.
-        if (cx * cx + cz * cz < r * r) {
-          const [lo, hi] = lin(a.y - s.h / 1000, d.y, 0, 1);
-          take(lo, hi, what);
+        // (Nearly) vertical: it moves under 1 µm sideways. It may still cross the circle when it starts
+        // within that distance of the edge, so the part of the segment over the circle is solved for,
+        // in a form that stays exact for tiny A (the root nearer zero as C / q, not by subtraction).
+        const C = cx * cx + cz * cz - r * r;
+        let lo: number;
+        let hi: number;
+        if (A === 0) {
+          // Exactly vertical: over the circle for the whole segment or never.
+          if (C >= 0) continue;
+          [lo, hi] = [0, 1];
+        } else {
+          const B = 2 * (cx * d.x + cz * d.z);
+          const disc = B * B - 4 * A * C;
+          if (disc <= 0) continue;
+          const q = -0.5 * (B + (B >= 0 ? Math.sqrt(disc) : -Math.sqrt(disc)));
+          if (q === 0) continue;
+          const t1 = q / A;
+          const t2 = C / q;
+          [lo, hi] = t1 < t2 ? [t1, t2] : [t2, t1];
         }
+        [lo, hi] = lin(a.y - s.h / 1000, d.y, lo, hi);
+        take(lo, hi, what);
         continue;
       }
       const B = 2 * (cx * d.x + cz * d.z);
