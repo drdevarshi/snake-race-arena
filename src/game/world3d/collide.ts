@@ -13,15 +13,15 @@ import { groundHeight, type Box, type Pillar, type World } from "./world";
  * ≈ 110°/s). Faster than the fastest player turn (328), so the dragon always slides along a wall,
  * even while steering into it, instead of being pinned against it.
  */
-const DEFLECT = 400;
+export const DEFLECT = 400;
 /** How fast the heading turns back toward the centre beyond the soft edge (≈ 110°/s, faster than any player turn). */
-const EDGE_STEER = 400;
+export const EDGE_STEER = 400;
 
 /**
  * Turns the heading toward the wall's tangent if it points into the wall. `outYaw` is the heading
  * pointing straight out of the wall.
  */
-function deflect(s: FlightState, outYaw: number): void {
+export function deflect(s: FlightState, outYaw: number): void {
   const diff = signedAngle(s.yaw - outYaw); // 0 = flying straight out, ±32,768 = straight in
   if (diff > 16_384 || diff < -16_384) {
     // Reduce |diff| toward 90° (along the wall), without passing it.

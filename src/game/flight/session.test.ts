@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { NEUTRAL, type InputFrame } from "../world3d/controls";
+import { decodeInput, NEUTRAL, type InputFrame, type InputLog } from "../world3d/controls";
+import { MODE } from "../world3d/movement";
+import { SCRIPTED_FLIGHTS_V2 } from "../world3d/scripted";
 import { replay } from "../world3d/replay";
 import { axis, frameFrom, NO_TOUCH } from "./input";
 import { FlightSession, REPLAY_TICKS, resimulate } from "./session";
@@ -134,5 +136,63 @@ describe("playback", () => {
     const bad = new Playback(m.from, m.changes, m.to, s.size, s.state.hash ^ 1);
     while (!bad.done) bad.advance(100);
     expect(bad.matches).toBe(false);
+  });
+});
+
+/** The input a log asks for at each tick. */
+function inputsOf(log: InputLog): InputFrame[] {
+  const out: InputFrame[] = [];
+  let input: InputFrame = NEUTRAL;
+  let next = 0;
+  for (let t = 0; t < log.ticks; t++) {
+    while (next < log.changes.length && log.changes[next][0] === t) input = decodeInput(log.changes[next++][1]);
+    out.push(input);
+  }
+  return out;
+}
+
+describe("version 2 session (B12)", () => {
+  it("records version 2 logs that replay to the live state", () => {
+    for (const f of SCRIPTED_FLIGHTS_V2) {
+      const s = new FlightSession(f.log.size, 2);
+      for (const input of inputsOf(f.log)) s.tick(input);
+      const log = s.log();
+      expect(log.version).toBe(2);
+      expect(log.world).toBe("sandbox-v2");
+      expect(replay(log)).toEqual(s.state);
+    }
+  });
+
+  it("“Replay last 60 s” ends on the live state while flying, walking and falling", () => {
+    const f = SCRIPTED_FLIGHTS_V2[1]; // lands, walks up Ramp A, falls off the deck, takes off
+    const s = new FlightSession(f.log.size, 2);
+    const seen = new Set<number>();
+    for (const input of inputsOf(f.log)) {
+      s.tick(input);
+      // Check each mode once, at the first tick well inside it (and past 60 s for the later ones).
+      if (!seen.has(s.state.mode) && (s.state.tick > 1_000 || s.state.mode !== MODE.falling)) {
+        seen.add(s.state.mode);
+        const m = s.lastMinute();
+        expect(m.from.tick).toBe(Math.max(0, s.state.tick - REPLAY_TICKS));
+        expect(resimulate(m.from, m.changes, m.to, s.size, undefined, 2)).toEqual(s.state);
+      }
+    }
+    expect([...seen].sort()).toEqual([MODE.air, MODE.ground, MODE.falling]);
+  });
+
+  it("playback of a version 2 minute ends on the live hash", async () => {
+    const { Playback } = await import("./session");
+    const f = SCRIPTED_FLIGHTS_V2[2];
+    const s = new FlightSession(f.log.size, 2);
+    for (const input of inputsOf(f.log)) s.tick(input);
+    const m = s.lastMinute();
+    const p = new Playback(m.from, m.changes, m.to, s.size, s.state.hash, 2);
+    while (!p.done) p.advance(100);
+    expect(p.matches).toBe(true);
+    expect(p.state).toEqual(s.state);
+    // Played with the wrong rules, the same minute does not match.
+    const wrong = new Playback(m.from, m.changes, m.to, s.size, s.state.hash, 1);
+    while (!wrong.done) wrong.advance(100);
+    expect(wrong.matches).toBe(false);
   });
 });

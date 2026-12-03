@@ -8,7 +8,7 @@ import { QUALITY_ORDER, defaultQuality, type Quality } from "../dragon/quality";
 import { LAB_START_SKIN } from "../dragon/skins";
 import { NEUTRAL } from "../world3d/controls";
 import { hashHex, replay } from "../world3d/replay";
-import { GOLDEN, SCRIPTED_FLIGHTS } from "../world3d/scripted";
+import { GOLDEN, GOLDEN_V2, SCRIPTED_FLIGHTS, SCRIPTED_FLIGHTS_V2 } from "../world3d/scripted";
 import type { FlightController, Hud } from "./FlightScene";
 import { FLIGHT_KEYS, frameFrom, NO_TOUCH, type TouchState } from "./input";
 import { FlightSession, Playback, type Size } from "./session";
@@ -18,6 +18,7 @@ import { TouchControls } from "./TouchControls";
 const FlightScene = dynamic(() => import("./FlightScene"), { ssr: false });
 
 const BENCH_SECONDS = 30;
+const MODE_KEYS = ["air", "ground", "falling"];
 type Bench = { running: boolean; secondsLeft: number; result?: { avgFps: number; low1Fps: number; worstMs: number } };
 
 function hasWebGL2(): boolean {
@@ -28,8 +29,11 @@ function hasWebGL2(): boolean {
   }
 }
 
+/** New flights use the M2b rules (version 2: ground, falling and landing on sandbox v2). */
+const VERSION = 2;
+
 function newController(size: Size): FlightController {
-  return { session: new FlightSession(size), playback: null, input: NEUTRAL, look: { yaw: 0, pitch: 0, dragging: false }, paused: false, reset: 0 };
+  return { session: new FlightSession(size, VERSION), playback: null, input: NEUTRAL, look: { yaw: 0, pitch: 0, dragging: false }, paused: false, reset: 0 };
 }
 
 export function FlightClient() {
@@ -79,7 +83,7 @@ export function FlightClient() {
   const restart = useCallback(
     (s: Size) => {
       const c = ctrl.current;
-      c.session = new FlightSession(s);
+      c.session = new FlightSession(s, VERSION);
       c.playback = null;
       c.reset++;
       setSize(s);
@@ -179,7 +183,7 @@ export function FlightClient() {
   const replayLastMinute = () => {
     const c = ctrl.current;
     const m = c.session.lastMinute();
-    c.playback = new Playback(m.from, m.changes, m.to, c.session.size, c.session.state.hash);
+    c.playback = new Playback(m.from, m.changes, m.to, c.session.size, c.session.state.hash, c.session.version);
     c.onPlaybackEnd = (ok) => setReplayResult(ok ? "match" : "mismatch");
     c.reset++;
     setReplayResult(null);
@@ -194,9 +198,10 @@ export function FlightClient() {
 
   const runTests = () =>
     setTests(
-      SCRIPTED_FLIGHTS.map((f) => {
+      // All six codes (B12 e): the three M2a flights (version 1) and the three M2b flights (version 2).
+      [...SCRIPTED_FLIGHTS.map((f) => ({ f, golden: GOLDEN[f.name] })), ...SCRIPTED_FLIGHTS_V2.map((f) => ({ f, golden: GOLDEN_V2[f.name] }))].map(({ f, golden }) => {
         const hash = hashHex(replay(f.log).hash);
-        return { name: f.name, hash, ok: hash === GOLDEN[f.name] };
+        return { name: `v${f.log.version} ${f.name}`, hash, ok: hash === golden };
       }),
     );
 
@@ -272,6 +277,9 @@ export function FlightClient() {
           <div>
             {t("dragonFlight.hud.speed")}: {hud ? hud.speed.toFixed(0) : "–"} m/s · {t("dragonFlight.hud.altitude")}: {hud ? hud.altitude.toFixed(0) : "–"} m
           </div>
+          <div>
+            {t("dragonFlight.hud.mode")}: {hud ? t(`dragonFlight.mode.${MODE_KEYS[hud.mode] ?? "air"}`) : "–"}
+          </div>
           {replaying && <div className="text-neon-cyan">{t("dragonFlight.replay.playing")}</div>}
           {replayResult && !replaying && (
             <div className={replayResult === "match" ? "text-neon-green" : "text-red-400"}>{t(`dragonFlight.replay.${replayResult}`)}</div>
@@ -279,7 +287,7 @@ export function FlightClient() {
           {debug && (
             <div className="mt-1 border-t border-white/15 pt-1">
               <div>
-                {t("dragonFlight.debug.mode")}: {t("dragonFlight.debug.air")} · {t("dragonFlight.debug.tick")} {hud?.tick ?? "–"}
+                {t("dragonFlight.debug.rules", { version: ctrl.current.session.version })} · {t("dragonFlight.debug.tick")} {hud?.tick ?? "–"}
               </div>
               <div>
                 {t("dragonFlight.debug.hash")}: {hud ? hashHex(hud.hash) : "–"} · {t("dragonFlight.debug.contacts")} {hud?.contacts ?? "–"}

@@ -13,19 +13,20 @@ import { Grid } from "@react-three/drei";
 import { Bloom, EffectComposer, ToneMapping } from "@react-three/postprocessing";
 import { ToneMappingMode } from "postprocessing";
 import { useEffect, useMemo, useRef } from "react";
-import { DoubleSide, FogExp2, Vector2, type PerspectiveCamera } from "three";
+import { BufferGeometry, DoubleSide, Float32BufferAttribute, FogExp2, Vector2, type PerspectiveCamera } from "three";
 import { Dragon, type DragonFollow } from "../dragon/Dragon";
 import { PerfProbe, type FrameStats } from "../dragon/DragonLabScene";
 import { BODY_LENGTH } from "../dragon/dragonBuild";
 import { QUALITY, type Quality } from "../dragon/quality";
 import type { SkinId } from "../dragon/skins";
 import type { InputFrame } from "../world3d/controls";
-import type { FlightState } from "../world3d/flight";
-import { groundHeight, SANDBOX } from "../world3d/world";
+import { HEAD_RADIUS, type FlightState } from "../world3d/flight";
+import { rampWalkable } from "../world3d/ground";
+import { logSetup } from "../world3d/replay";
+import { groundHeight, type Ramp, type World } from "../world3d/world";
 import { createRig, stepRig } from "./cameraRig";
 import type { FlightSession, Playback } from "./session";
 
-const W = SANDBOX;
 const M = 1 / 1000; // engine millimetres → metres
 const TURN_TO_RAD = (2 * Math.PI) / 65536;
 
@@ -42,7 +43,7 @@ export type FlightController = {
   onPlaybackEnd?: (matches: boolean) => void;
 };
 
-export type Hud = { speed: number; altitude: number; tick: number; hash: number; contacts: number; replaying: boolean };
+export type Hud = { speed: number; altitude: number; tick: number; hash: number; contacts: number; replaying: boolean; mode: number };
 
 export type FlightSceneProps = {
   controller: { current: FlightController };
@@ -100,7 +101,10 @@ function Driver({ controller, follow, onHud }: { controller: FlightSceneProps["c
     const yaw = lerpAngle(prev.yaw, cur.yaw, alpha);
     const pitch = lerpAngle(prev.pitch, cur.pitch, alpha);
     const bank = lerpAngle(prev.bank, cur.bank, alpha);
-    follow.current = { ...head, yaw, bank, reset: c.reset };
+    // The world and rules come from the flight's version (version 1: M2a on sandbox v1).
+    const W = logSetup(c.session.version, c.session.size).world;
+    const size = c.session.size;
+    follow.current = { ...head, yaw, bank, reset: c.reset, ground: c.session.version === 2 ? { world: W, mode: cur.mode, headRadius: HEAD_RADIUS[size] / 1000 } : undefined };
 
     if (lastReset.current !== c.reset) {
       lastReset.current = c.reset;
@@ -112,7 +116,7 @@ function Driver({ controller, follow, onHud }: { controller: FlightSceneProps["c
       c.look.yaw -= c.look.yaw * k;
       c.look.pitch -= c.look.pitch * k;
     }
-    stepRig(rig, { head, yaw, pitch, size: c.session.size }, c.paused ? 0 : dt, W, c.look.yaw, c.look.pitch);
+    stepRig(rig, { head, yaw, pitch, size, mode: cur.mode }, c.paused ? 0 : dt, W, c.look.yaw, c.look.pitch);
     camera.position.set(rig.pos.x, rig.pos.y, rig.pos.z);
     camera.lookAt(rig.look.x, rig.look.y, rig.look.z);
 
@@ -126,6 +130,7 @@ function Driver({ controller, follow, onHud }: { controller: FlightSceneProps["c
         hash: cur.hash,
         contacts: cur.contacts,
         replaying: c.playback !== null,
+        mode: cur.mode,
       });
     }
   });
@@ -143,7 +148,30 @@ function Lens() {
   return null;
 }
 
-function Sandbox() {
+/** A ramp or bank as a solid wedge: floor rectangle, sloping top, a vertical face at the high end. */
+function wedgeGeometry(r: Ramp): BufferGeometry {
+  const x0 = r.x0 * M, x1 = r.x1 * M, z0 = r.z0 * M, z1 = r.z1 * M, h = r.h * M;
+  const hz0 = r.rise < 0 ? h : 0; // height at z0
+  const hz1 = r.rise < 0 ? 0 : h; // height at z1
+  // Corners: bottom (b) and top (t) at the four corners.
+  const b = [[x0, 0, z0], [x1, 0, z0], [x1, 0, z1], [x0, 0, z1]];
+  const t = [[x0, hz0, z0], [x1, hz0, z0], [x1, hz1, z1], [x0, hz1, z1]];
+  const quads = [
+    [t[0], t[3], t[2], t[1]], // slope
+    [b[0], b[1], t[1], t[0]], // z0 end
+    [b[2], b[3], t[3], t[2]], // z1 end
+    [b[3], b[0], t[0], t[3]], // x0 side
+    [b[1], b[2], t[2], t[1]], // x1 side
+  ];
+  const pos: number[] = [];
+  for (const [a, c, d, e] of quads) pos.push(...a, ...c, ...d, ...a, ...d, ...e);
+  const g = new BufferGeometry();
+  g.setAttribute("position", new Float32BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
+function Sandbox({ world: W }: { world: World }) {
   const scene = useThree((s) => s.scene);
   const fog = useMemo(() => new FogExp2("#0a0c1c", 0.0055), []);
   useEffect(() => {
@@ -161,7 +189,9 @@ function Sandbox() {
       pts.push(new Vector2(d, W.hill.h * M * (1 - (d * d) / (W.hill.r * M) ** 2)));
     }
     return pts.reverse();
-  }, []);
+  }, [W]);
+  const ramps = useMemo(() => W.ramps.map((r) => ({ r, geo: wedgeGeometry(r), walkable: rampWalkable(r) })), [W]);
+  useEffect(() => () => ramps.forEach((x) => x.geo.dispose()), [ramps]);
   const deck = W.deck;
   const pool = W.pool;
   // A 4-segment ring is a square; its sides sit at radius·cos 45°, so this puts them on the edge.
@@ -209,6 +239,19 @@ function Sandbox() {
         <meshStandardMaterial color="#3a3550" roughness={0.7} emissive="#ff3fa4" emissiveIntensity={0.05} />
       </mesh>
 
+      {/* Ramps (walkable, up to 40°) and the steep bank (too steep to walk: drawn in warning orange). */}
+      {ramps.map(({ geo, walkable }, i) => (
+        <mesh key={`r${i}`} geometry={geo}>
+          <meshStandardMaterial
+            color={walkable ? "#34405e" : "#5a2e1e"}
+            emissive={walkable ? "#3c4a9a" : "#ff6a2a"}
+            emissiveIntensity={walkable ? 0.12 : 0.25}
+            roughness={0.85}
+            side={DoubleSide}
+          />
+        </mesh>
+      ))}
+
       {W.pillars.map((p, i) => (
         <group key={`p${i}`} position={[p.x * M, 0, p.z * M]}>
           <mesh position={[0, (p.h * M) / 2, 0]}>
@@ -254,7 +297,7 @@ export default function FlightScene({ controller, size, paused, skinId, quality,
         });
       }}
     >
-      <Sandbox />
+      <Sandbox world={logSetup(controller.current.session.version, size).world} />
       <Driver controller={controller} follow={follow} onHud={onHud} />
       <Dragon skinId={skinId} quality={quality} paused={paused} follow={follow} scale={size / BODY_LENGTH} />
       <Lens />

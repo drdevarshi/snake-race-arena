@@ -321,13 +321,14 @@
   },
   "dragonFlight": {
     "title": "Dragon Lab: free flight",
-    "hud": { "speed": "Speed", "altitude": "Height" },
+    "hud": { "speed": "Speed", "altitude": "Height", "mode": "Mode" },
+    "mode": { "air": "Air", "ground": "Ground", "falling": "Falling" },
     "size": "{metres} m",
     "restart": "Restart",
     "resume": "Paused · tap or press P to resume",
     "keysHint": "W faster · S slower/back · A/D or ←/→ turn · ↑ or Space up · ↓ or Shift down · E boost · drag to look · P pause/resume · R restart",
     "touch": { "up": "Up", "down": "Down", "boost": "Boost", "stick": "Steer and speed" },
     "replay": { "start": "Replay last 60 s", "stop": "Stop replay", "playing": "Replaying…", "match": "Replay matched the live flight ✓", "mismatch": "Replay did not match the live flight ✗" },
-    "debug": { "toggle": "Debug", "mode": "Mode", "air": "Air", "tick": "tick", "hash": "Hash", "contacts": "contacts", "runTests": "Run test flights" }
+    "debug": { "toggle": "Debug", "rules": "Rules v{version}", "tick": "tick", "hash": "Hash", "contacts": "contacts", "runTests": "Run test flights" }
   }
 }

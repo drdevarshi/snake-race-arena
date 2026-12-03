@@ -3,7 +3,7 @@
 > **What this file is:** the product vision, roadmap and future direction.
 > **What it is not:** permission to build anything. Only items marked **APPROVED** in [`Spec.md`](./Spec.md) may be implemented. Current progress lives in [`Tasks.md`](./Tasks.md).
 >
-> Last updated: 30 Nov 2026 · main at `ce2556d`
+> Last updated: 30 Nov 2026 · main at `b559483`
 
 ## Status labels used in every project document
 
@@ -77,7 +77,7 @@ Open Classic Mode fixes, not merged: PR #3 `fix(classic): QA-1 to QA-4 pause, co
 | D0 | Feasibility study | Stack chosen, performance budgets agreed | S | COMPLETED |
 | M1 | Dragon Lab "first light" | A 3D neon serpent dragon with skins and quality tiers, running on iPhone and laptop | M | COMPLETED (merged into main at `36dbae5`, PR #5) |
 | M2a | Free-flight sandbox | Fly anywhere in a test sandbox, with assisted flight, a chase camera and exact replays | M | COMPLETED (merged into main at `ce2556d`, PR #6) |
-| M2b | Ground and landing | Land, slither, climb slopes and ramps, take off, fall off edges | M | APPROVED (planning only; implementation not authorized). The implementation plan is awaiting separate owner approval |
+| M2b | Ground and landing | Land, slither, climb slopes and ramps, take off, fall off edges | M | APPROVED; implementation authorized 30 Nov, in progress |
 | M2c | Swimming | Dive into the pool, swim, surface, leap out | M | PROPOSED |
 | M2d | Obstacles and apples (sandbox) | Dodge scripted cars; collect apples in the air, on the ground and under water | M | PROPOSED |
 | M3 | Golden Gate greybox | Explore the full bay with simple shapes: bridge, towers, cables, traffic, water, hills | L | PROPOSED |
@@ -99,8 +99,8 @@ The dragon is always in one movement mode. Changes between modes blend with no s
 | Mode | Summary | Milestone |
 |---|---|---|
 | Air | Free 3D flight with assisted levelling (D3) | M2a, COMPLETED |
-| Ground | Slither on walkable surfaces; slopes and ramps | M2b, APPROVED (planning only; implementation not authorized) |
-| Falling | Gravity after leaving an edge, until landing or take-off | M2b, APPROVED (planning only; implementation not authorized) |
+| Ground | Slither on walkable surfaces; slopes and ramps | M2b, APPROVED (in progress) |
+| Falling | Gravity after leaving an edge, until landing or take-off | M2b, APPROVED (in progress) |
 | Water | Swim, dive, surface, leap out; stronger body wave | M2c, PROPOSED |
 
 **Environmental interactions** (PROPOSED unless stated otherwise):
