@@ -4,14 +4,14 @@
 > **Rule:** nothing is marked done because code was written. A task is done only when its verification is recorded (tests, device checks, review and merge, as the task requires).
 > Status labels (PROPOSED, APPROVED, COMPLETED) are defined in [`Plan.md`](./Plan.md). Requirements are in [`Spec.md`](./Spec.md).
 >
-> Last updated: 30 Nov 2026 · main at `b559483`
+> Last updated: 7 Dec 2026 · main at `cd589b4`
 
 ## 1. Snapshot
 
 | | |
 |---|---|
-| `main` | `b559483` (Merge PR #7, documentation system) |
-| Current milestone | **M2b Ground and landing:** APPROVED. The plan and criteria B1–B14 (`Spec.md` §8) were approved and implementation was authorized by the owner on 30 Nov. Implementation on `m2b/ground-and-landing` delivered for review; open decisions in `Spec.md` §8.6 |
+| `main` | `cd589b4` (Merge PR #9: K1 visual-layer tests). M2b was merged at `99d73ff` (PR #8) |
+| Current milestone | None in progress. **M2b Ground and landing: COMPLETED (7 Dec)**, merged into main at `99d73ff` (PR #8). The next milestone is not yet approved |
 | Next on the Platform track | P4 Competitions: PROPOSED, no spec yet |
 | Open PRs | #3, #4 (Classic Mode phone fixes). See §7 |
 | CI | "TypeScript, Tests and Build" on every push and on PRs into main |
@@ -29,10 +29,11 @@
 | D0 | Dragon feasibility study (Phase 0 report) | — (report artifact) | — | Owner approval |
 | M1 | Dragon Lab first light | #5 | `36dbae5` | Automated tests; device benchmarks reported by the owner; ChatGPT code review; owner merge |
 | M2a | Free-flight sandbox | #6 | `ce2556d` | **COMPLETED (merged into main at `ce2556d`).** 104 tests and CI green; device results reported by the owner (see §6); ChatGPT code review; owner sign-off ("it looks good") |
+| M2b | Ground and landing (with the camera line of sight) | #8 | `99d73ff` | **COMPLETED (7 Dec).** 268 tests and CI green; device checks on the owner's laptop and iPhone 13 (§6); independent ChatGPT reviews; owner merge and sign-off |
 
-## 3. Current milestone: M2b Ground and landing
+## 3. Last milestone: M2b Ground and landing (COMPLETED 7 Dec)
 
-**Status: APPROVED (30 Nov); implementation delivered for review.** The owner approved the plan and criteria B1–B14 and authorized implementation ("approve M2b plan and authorize implementation"). Work is on branch `m2b/ground-and-landing` from `b559483`. Interpretations and known gaps await the owner's decision (`Spec.md` §8.6). Not COMPLETED until §3.3 is verified and the owner merges.
+**Status: COMPLETED (7 Dec); merged into main at `99d73ff` (PR #8, 3 Dec).** The owner approved the plan and criteria B1–B14 and authorized implementation ("approve M2b plan and authorize implementation"). The work was published as `m2b/ground-and-landing-v7` (`be7680a`, the engine, 22 commits) and `m2b/camera-line-of-sight` (`589da60`, the camera line of sight, 7 commits on top of it), both merged by PR #8. All the checks in §3.3 are recorded.
 
 ### 3.1 Pending approvals (owner)
 - [x] Backing up on the ground at up to 2 m/s (approved 30 Nov)
@@ -62,19 +63,23 @@
 - [x] B7 clarification C3 (owner, 1 Dec): reversals measured by movement phases; judge tests for wall collisions never starting a phase, input reversals while held or rocking in a pocket, and the phase boundary; the 10,000-run stress test passes
 - [x] C3 corrected after the independent review of v5: only a reversal the input drove (every speed change since the input asked to turn round by the speed rules) starts a phase; regression tests for a collision throwing the dragon back while the input already asks for that direction, for the return from it, for a collision stopping it dead, and for turns spanning windows
 - [x] C3 corrected after the independent review of v6 (v7): a turn is the input's only when every tick's speed is exactly the speed rules' (Ground B4 g; Air M2a +6 / −8); the stress checker asserts on every tick that only the speed rules change the speed; actual-engine tests for low-speed reversals at a pillar (Ground and Air), injected +8 → −6 collisions and the automatic return, and Air reversals in both directions matching the version 1 engine
-- [ ] Owner confirmation of C3 and its implementation, after independent review (`Spec.md` §8.6 C3)
-- [ ] **Owner decision: judge mixed and falling B7 windows too (independent review of v6; the approved B7 (c) leaves them out; `Spec.md` §8.6 item 3)**
-- [ ] Owner confirmation that the 369 take-off ticks count under C1 (C1 itself approved; `Spec.md` §8.6 C1)
-- [ ] Owner confirmation of the remaining `Spec.md` §8.6 interpretations (items 2, 4–10, 12–13)
+- [x] Owner confirmation of C3 and its implementation (1 Dec): accepted; the phase count is diagnostic only (`Spec.md` §8.6 C3)
+- [x] Owner decision on mixed and falling B7 windows (1 Dec): **Option A**, B7 (c) unchanged; mixed and falling windows are reported, not judged; run 2659 is disclosed (`Spec.md` §8.6 item 3)
+- [x] Owner confirmation that the 369 take-off ticks count under C1 (1 Dec): accepted; C1's scope unchanged (`Spec.md` §8.6 C1)
+- [x] Owner acceptance as built (1 Dec): part-stick, boost while reversing, and the Ground speed crossing zero
+- [x] Owner confirmation of the remaining `Spec.md` §8.6 interpretations (items 2, 4–10, 12–13): accepted as built (7 Dec)
+- [x] B11 (f) clarified by the owner (1 Dec): the head must be actually visible, not completely hidden by solid geometry, with targets ("guard today's figures") set the same day (`Spec.md` §8.6 C4)
+- [x] Camera line of sight implemented and corrected after independent reviews (v8, v8.1 vertical segments, v8.1 cylinder edge, v8.2 non-finite inputs and contact policy, v8.3 invalid size, mode and follow rate, v8.4 follow rate for version 1 only, exact cylinder-side contact); all targets met (`Spec.md` §8.6 C4)
 
 ### 3.3 Verification (each must be recorded before M2b is COMPLETED)
-- [ ] CI green on the PR
-- [ ] Owner: codes match on laptop Chrome and iPhone Safari (B12)
-- [ ] Owner: benchmarks, with iPhone 13 Medium ≥ 30 and laptop High ≥ 55, actual numbers (B13)
-- [ ] Three-person test with the checklist; results recorded in the PR (B14)
-- [ ] Owner sign-off on feel (B14)
-- [ ] Independent ChatGPT review; findings addressed or deferred by the owner
-- [ ] Merged by the owner; merge commit recorded here
+- [x] CI green on the PR: PR #8, "TypeScript, Tests and Build" passed (3 Dec)
+- [x] Owner: codes match on laptop Chrome and iPhone Safari (B12): all six codes (`460844fa`, `ef74a4f3`, `5938312f`, `f2ab1a7a`, `dc9c4098`, `82fe3cd7`) match on both (7 Dec); "Replay last 60 s" matched the live flight on both
+- [x] Owner: benchmarks, with iPhone 13 Medium ≥ 30 and laptop High ≥ 55, actual numbers (B13). **Accepted as a pass by the owner (7 Dec):** laptop High (production build) 54.3, 58.1 and 58.5 FPS (mean 57.0; the first run below 55); iPhone 13 Medium 60.0, 59.8, 59.9 (12 m), 59.6 and 59.9 (20 m) FPS (see §6)
+- [x] Owner: camera visual check on laptop and iPhone at both sizes (B11 g), 7 Dec: open flight, low fast flight, Ground walking, under the deck beside a pillar, past the pillars and poles, beside the ramps and bank, on the hill, Falling, landing, walking up Ramp A, falling off Ramp B's end and take-off: head visible, camera never inside a solid (owner: "OK")
+- [x] Three-person test with the checklist (B14): done, reported by the owner on 7 Dec; written notes not yet recorded
+- [x] Owner sign-off on feel (B14): given by the owner on 7 Dec
+- [x] Independent ChatGPT review; findings addressed or deferred by the owner: the v7 and v8.1–v8.4 deliveries and the PR preparation were reviewed and their findings addressed (owner confirmed, 7 Dec)
+- [x] Merged by the owner: PR #8, merge commit `99d73ff` (3 Dec)
 
 ## 4. Follow-ups and bugs
 
@@ -94,16 +99,17 @@ Items F1–F7 are M2a review follow-ups: **pending, not completed**, deferred by
 | F10 | Dragon Lab: mouse wheel over the canvas zooms instead of scrolling on desktop (proposed Ctrl+wheel) | UX | P3 | Open, no decision |
 | F11 | Vitest warns about `__dirname` in `vitest.config.mts` | Maintenance | P3 | Open (separate authorization needed) |
 | F12 | `npm run lint` has no ESLint configuration | Maintenance | P3 | Open (separate authorization needed; adding ESLint would change dependencies) |
+| F13 | Camera cost: the line-of-sight camera takes about 12× the v7 camera's time per tick in Node (median about 12 µs, p99 0.39 ms, worst about 5 ms); the full test suite takes about 10–14 min instead of about 5 | Performance | P3 | Open: decide after the B13 device benchmarks |
 
-## 5. Automated test status (branch `m2b/ground-and-landing`; main `b559483` had 104)
+## 5. Automated test status (main `99d73ff`; main `b559483` had 104)
 
 | Suite | Tests | Status |
 |---|---|---|
 | Classic engine (`src/game/engine.test.ts`) | 16 | ✅ unchanged since P3 |
 | Dragon Lab and body (`src/game/dragon/*.test.ts`) | 61 | ✅ (includes B5 body support at 12 m and 20 m, with the C2 drop tests) |
 | World engine (`src/game/world3d/*.test.ts`) | 125 | ✅ (includes the M2b 10,000-run v2 stress test with B7 as clarified by C3, and the M2a 10,000-flight stress test) |
-| Flight session, controls and camera (`src/game/flight/*.test.ts`) | 22 | ✅ (includes B11 camera over all 10,000 seeded stress runs) |
-| **Total** | **224** | all pass locally (1 Dec); CI not run |
+| Flight session, controls and camera (`src/game/flight/*.test.ts`) | 66 | ✅ (includes B11 camera, with the line of sight, over all 10,000 seeded stress runs) |
+| **Total** | **268** | all pass locally and in CI (PR #8, 3 Dec). Main `cd589b4` also has the K1 visual-layer tests added by PR #9, not counted here |
 
 ## 6. Manual device testing status
 
@@ -113,7 +119,7 @@ The results below were reported by the owner from tests on their own devices, wi
 |---|---|---|---|
 | M1 | ✅ | ✅ | Benchmarks recorded in PR #5 |
 | M2a | ✅ High 56.4 / Medium 60.0 FPS; keyboard ✅ | ✅ Medium 60.0 FPS; joystick and buttons ✅; no scroll or zoom ✅ | Codes match on all devices; replay matched |
-| M2b | — | — | Not started |
+| M2b (7 Dec) | ✅ codes; High (production build) 54.3 / 58.1 / 58.5 FPS, mean 57.0; camera ✅ in the situations listed in §3.3 | ✅ codes; Medium 60.0 / 59.8 / 59.9 (12 m), 59.6 / 59.9 (20 m) FPS; camera ✅ in the situations listed in §3.3; joystick and buttons ✅ | Replay last 60 s matched on both. Single long frames: laptop 181 ms (just after "Run test flights"), iPhone 210 ms (one run). The iPhone screenshots show the Next.js development indicator; the build mode of the iPhone test is not confirmed (the result passes either way, since development builds are slower) |
 | Three-person test | — | — | Planned during M2b |
 
 ## 7. Pull requests
@@ -127,8 +133,10 @@ The results below were reported by the owner from tests on their own devices, wi
 | #5 | `phase-1/dragon` | Dragon Lab M1 | Merged | `36dbae5` |
 | #6 | `m2a/free-flight-sandbox` | M2a free-flight sandbox | Merged | `ce2556d` |
 | [#7](https://github.com/drdevarshi/snake-race-arena/pull/7) | `docs/project-documentation` | Documentation system: `Plan.md`, `Spec.md`, `Tasks.md`; updated `AGENTS.md`, `CLAUDE.md`, `README.md` and the PR template (documentation only) | Merged | `b559483` |
+| [#8](https://github.com/drdevarshi/snake-race-arena/pull/8) | `m2b/camera-line-of-sight` | M2b ground and landing (the 22 commits of `m2b/ground-and-landing-v7`) and the camera line of sight (7 commits) | Merged (3 Dec) | `99d73ff` |
+| [#9](https://github.com/drdevarshi/snake-race-arena/pull/9) | `k1/boundary-scanner` | `test(k1): visual-layer snapshot, cosmetic RNG and import-boundary scanner` | Merged (7 Dec) | `cd589b4` |
 
-Merged branches (`chore/*`, `phase-1/dragon`, `m2a/free-flight-sandbox`) can be deleted on GitHub whenever the owner wishes.
+Merged branches (`chore/*`, `phase-1/dragon`, `m2a/free-flight-sandbox`, `m2b/ground-and-landing-v7`, `m2b/camera-line-of-sight`) can be deleted on GitHub whenever the owner wishes.
 
 ## 8. Unresolved facts
 
